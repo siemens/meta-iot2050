@@ -32,6 +32,7 @@ SRC_URI += " \
     file://0015-board-siemens-iot2050-Add-Arduino-rev-support.patch \
     file://0016-spi-cadence-qspi-Avoid-DMA-for-non-DMA-controllers.patch \
     file://0017-board-siemens-iot2050-Switch-to-standard-EFI-boot.patch \
+    file://0018-configs-iot2050-Disable-SPI_FLASH_UNLOCK_ALL.patch \
     "
 
 SRC_URI[sha256sum] = "5be3cddfd5e6ac023dbdc62b2a117231de2c180dcc598f3788e5b482c21fa28c"
