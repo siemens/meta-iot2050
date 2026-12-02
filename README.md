@@ -173,6 +173,65 @@ execute the following command:
 iot2050-firmware-update /usr/share/iot2050/fwu/IOT2050-FW-Update-PKG-<Version>.tar.xz
 ```
 
+### SPI-NOR flash write protection
+
+On IOT2050 devices with Winbond SPI-NOR flash, `enable-flash-wp-on-first-boot.service`
+automatically enables WPS-based (Write Protect Selection, SR3 bit 2) write
+protection on first boot when WPS is not yet enabled. It locks the full flash
+and unlocks only the U-Boot `env` and `env.backup` partitions, protecting the
+bootloader regions against accidental writes or corruption while keeping
+environment updates working.
+
+During firmware updates, `iot2050-firmware-update` automatically unlocks the
+affected locked ranges before flashing and re-locks them afterward.
+
+#### Checking write protection status
+
+Load the on-demand `iot2050_flash_wp` kernel module and inspect its sysfs
+interface:
+
+```sh
+sudo modprobe iot2050_flash_wp
+sudo cat /sys/kernel/iot2050_flash_wp/wps
+sudo cat /sys/kernel/iot2050_flash_wp/block_locked
+```
+
+When properly configured on a 16 MiB flash, `wps` reports `1` and
+`block_locked` reports the locked regions surrounding `env` (`0x680000`,
+128 KiB) and `env.backup` (`0x6a0000`, 128 KiB), for example:
+
+```text
+0x0 0x680000
+0x6c0000 0x940000
+```
+
+#### Re-enabling write protection
+
+If write protection is found disabled or incomplete:
+
+- **When `wps` is `0`** (for example, disabled manually or cleared by an older
+  bootloader): re-run the enablement script directly:
+
+  ```sh
+  sudo /usr/share/enable-flash-wp/enable-flash-wp.sh
+  ```
+
+- **When `wps` is `1` but protected blocks are unlocked**: re-lock the full
+  flash and unlock only `env` and `env.backup` (verify partition offsets in
+  `/proc/mtd` if your flash layout differs):
+
+  ```sh
+  sudo modprobe iot2050_flash_wp
+  sudo sh -c 'echo 1 > /sys/kernel/iot2050_flash_wp/global_lock'
+  sudo sh -c 'echo "0x680000 0x20000" > /sys/kernel/iot2050_flash_wp/block_unlock'
+  sudo sh -c 'echo "0x6a0000 0x20000" > /sys/kernel/iot2050_flash_wp/block_unlock'
+  sudo cat /sys/kernel/iot2050_flash_wp/block_locked
+  ```
+
+Note: If hardware write-protect jumper `X1500` is set to pins 1-2 with `SRP=1`,
+changing `wps` is blocked by hardware (`EACCES`). Temporarily move `X1500` to
+pins 2-3 to modify `wps`.
+
 ### Selecting a boot device
 
 By default, the boot loader will pick the first bootable device. If that device
