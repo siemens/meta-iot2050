@@ -372,11 +372,290 @@ class MtdDevice():
 
         return mtd_in_memory
 
+    def get_mtd_offset(self, mtd_num):
+        """Return flash start offset of /dev/mtd{mtd_num}."""
+        return sum(self.get_mtd_info(i)[1] for i in range(mtd_num))
+
+    def get_write_target(self, mtd_num, offset=None, write_len=None):
+        """Return MTD partition metadata and erase-aligned write range.
+
+        MtdDevice.write() erases and writes whole erase blocks, so partial
+        writes are rounded up to mtd_erasesize (clamped to the partition end).
+        """
+        if offset is None:
+            offset = self.get_mtd_offset(mtd_num)
+        _, mtd_size, mtd_erasesize, mtd_name = self.get_mtd_info(mtd_num)
+        if write_len is None:
+            aligned_len = mtd_size
+        else:
+            clamped = min(write_len, mtd_size)
+            aligned_len = min(
+                mtd_size,
+                ((clamped + mtd_erasesize - 1) // mtd_erasesize) * mtd_erasesize,
+            )
+        return {
+            "mtd": f"mtd{mtd_num}",
+            "name": mtd_name,
+            "offset": offset,
+            "size": mtd_size,
+            "write_start": offset,
+            "write_end": offset + aligned_len,
+        }
+
+
+class FlashWriteProtectGuard():
+    """Temporarily unlock locked WPS=1 flash blocks around firmware writes.
+
+    Saves a pre-unlock snapshot in /run so a process killed mid-update
+    (without rebooting) still restores the original lock state on retry.
+    """
+    SYSFS_DIR = "/sys/kernel/iot2050_flash_wp"
+    MODULE_NAME = "iot2050_flash_wp"
+    LOCKED_MAP_PATH = "/run/iot2050-fwu-wp-map.json"
+
+    def __init__(self, targets, map_path=None):
+        self.targets = self._dedupe_targets(targets)
+        self.target_ranges = self._merge_ranges(
+            (t["write_start"], t["write_end"]) for t in self.targets
+        )
+        self.map_path = map_path or self.LOCKED_MAP_PATH
+        self.restore_ranges = []
+        self._has_map = False
+
+    @staticmethod
+    def _dedupe_targets(targets):
+        """Deduplicate MTD partition targets and sort by flash offset.
+
+        BootloaderFirmware and EnvFirmware both touch env / env.backup
+        partitions; merge duplicate MTD entries so the locked map snapshot
+        lists each partition once in ascending offset order.
+        """
+        by_mtd = {}
+        for item in targets:
+            cur = by_mtd.get(item["mtd"])
+            if cur is None:
+                by_mtd[item["mtd"]] = dict(item)
+            else:
+                cur["write_start"] = min(cur["write_start"], item["write_start"])
+                cur["write_end"] = max(cur["write_end"], item["write_end"])
+        return sorted(by_mtd.values(), key=lambda t: t["offset"])
+
+    @staticmethod
+    def _merge_ranges(ranges):
+        """Sort and coalesce overlapping or adjacent [start, end) ranges."""
+        valid = sorted((s, e) for s, e in ranges if e > s)
+        merged = []
+        for start, end in valid:
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+            else:
+                merged.append((start, end))
+        return merged
+
+    @classmethod
+    def _intersect_ranges(cls, ranges_a, ranges_b):
+        """Return merged intersections between two lists of [start, end) ranges."""
+        return cls._merge_ranges(
+            (max(a0, b0), min(a1, b1))
+            for a0, a1 in ranges_a
+            for b0, b1 in ranges_b
+            if max(a0, b0) < min(a1, b1)
+        )
+
+    @staticmethod
+    def _to_hex_ranges(ranges):
+        return [[f"0x{s:x}", f"0x{e:x}"] for s, e in ranges]
+
+    @classmethod
+    def _from_hex_ranges(cls, raw_ranges):
+        if not isinstance(raw_ranges, list):
+            return []
+        return cls._merge_ranges(
+            (int(pair[0], 0) if isinstance(pair[0], str) else int(pair[0]),
+             int(pair[1], 0) if isinstance(pair[1], str) else int(pair[1]))
+            for pair in raw_ranges
+            if isinstance(pair, (list, tuple)) and len(pair) == 2
+        )
+
+    def _read_sysfs(self, name):
+        with open(os.path.join(self.SYSFS_DIR, name), "r", encoding="utf-8") as f:
+            return f.read()
+
+    def _write_sysfs(self, name, value):
+        with open(os.path.join(self.SYSFS_DIR, name), "w", encoding="utf-8") as f:
+            f.write(value)
+
+    def _ensure_sysfs(self):
+        """Ensure the WP sysfs interface exists, loading the module if needed."""
+        if os.path.isdir(self.SYSFS_DIR):
+            return True
+        try:
+            subprocess.run(
+                ["modprobe", self.MODULE_NAME],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            return False
+        return os.path.isdir(self.SYSFS_DIR)
+
+    def _read_locked_ranges(self):
+        """Parse '<offset> <len>' lines from block_locked into [start, end) tuples."""
+        ranges = []
+        for line in self._read_sysfs("block_locked").splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                off, length = int(parts[0], 0), int(parts[1], 0)
+                ranges.append((off, off + length))
+        return self._merge_ranges(ranges)
+
+    def _save_locked_map(self, payload):
+        """Atomically persist the locked map JSON with root-only permissions."""
+        parent = os.path.dirname(self.map_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        tmp_path = f"{self.map_path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, self.map_path)
+        self._has_map = True
+
+    def _prepare_locked_map(self, locked_ranges, hw_overlap):
+        """Load an existing crash-recovery map or snapshot the current state.
+
+        If a map already exists from an interrupted update, preserve its
+        original restore_ranges instead of overwriting it with the currently
+        unlocked hardware state.
+        """
+        if os.path.exists(self.map_path):
+            print(f"Found existing flash WP locked map {self.map_path}; reusing saved state")
+            with open(self.map_path, "r", encoding="utf-8") as f:
+                saved_map = json.load(f)
+            saved_ranges = self._from_hex_ranges(saved_map.get("restore_ranges", []))
+            self.restore_ranges = self._merge_ranges(saved_ranges + hw_overlap)
+            self._has_map = True
+            if self.restore_ranges != saved_ranges:
+                saved_map["restore_ranges"] = self._to_hex_ranges(self.restore_ranges)
+                self._save_locked_map(saved_map)
+            return
+
+        if not hw_overlap:
+            return
+
+        self.restore_ranges = hw_overlap
+        partitions = [
+            {
+                "mtd": t["mtd"],
+                "name": t["name"],
+                "offset": f"0x{t['offset']:x}",
+                "size": f"0x{t['size']:x}",
+                "locked_ranges": self._to_hex_ranges(
+                    self._intersect_ranges(locked_ranges, [(t["offset"], t["offset"] + t["size"])])
+                ),
+            }
+            for t in self.targets
+        ]
+        self._save_locked_map({
+            "wps": 1,
+            "partitions": partitions,
+            "restore_ranges": self._to_hex_ranges(self.restore_ranges),
+        })
+        print(f"Saved flash WP locked map to {self.map_path}")
+
+    def _restore_locks(self):
+        """Re-lock all saved ranges and remove the map file only if all succeed."""
+        errors = []
+        for start, end in self.restore_ranges:
+            print(f"Re-locking flash range [0x{start:x}, 0x{end:x})")
+            try:
+                self._write_sysfs("block_lock", f"0x{start:x} 0x{end - start:x}\n")
+            except OSError as e:
+                errors.append(f"[0x{start:x}, 0x{end:x}): {e}")
+
+        if not errors:
+            self.restore_ranges = []
+            if self._has_map:
+                try:
+                    os.remove(self.map_path)
+                except FileNotFoundError:
+                    pass
+                except OSError as e:
+                    print(f"Warning: failed to remove {self.map_path}: {e}")
+                self._has_map = False
+        return errors
+
+    def __enter__(self):
+        if not self.target_ranges:
+            return self
+        if not self._ensure_sysfs():
+            print(f"Flash WP sysfs {self.SYSFS_DIR} not available; proceeding without WP unlock")
+            return self
+
+        try:
+            wps = self._read_sysfs("wps").strip()
+            if wps != "1":
+                print(f"Flash WPS is disabled (WPS={wps}); no block unlock needed")
+                return self
+
+            locked_ranges = self._read_locked_ranges()
+            hw_overlap = self._intersect_ranges(locked_ranges, self.target_ranges)
+            self._prepare_locked_map(locked_ranges, hw_overlap)
+            if not self.restore_ranges:
+                print("Flash WPS=1, no locked blocks overlap target update range")
+                return self
+
+            for start, end in hw_overlap:
+                print(f"Unlocking flash range [0x{start:x}, 0x{end:x}) before firmware update")
+                self._write_sysfs("block_unlock", f"0x{start:x} 0x{end - start:x}\n")
+        except (OSError, TypeError, ValueError, json.JSONDecodeError) as e:
+            relock_errors = self._restore_locks() if self.restore_ranges else []
+            if relock_errors:
+                print(f"Warning: failed to re-lock after unlock error: {'; '.join(relock_errors)}")
+            raise UpgradeError(f"Flash WP unlock failed: {e}", ErrorCode.FLASHING_FAILED.value)
+
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if not self.restore_ranges:
+            return False
+        errors = self._restore_locks()
+        if errors:
+            msg = f"Failed to re-lock flash WP ranges: {'; '.join(errors)}"
+            if exc_type is None:
+                raise UpgradeError(msg, ErrorCode.FLASHING_FAILED.value)
+            print(f"ERROR: {msg}")
+        return False
+
+
 class BootloaderFirmware(Firmware):
     """The Bootloader Firmware class represents uboot flash operations"""
     def __init__(self, firmware):
         super().__init__(firmware)
         self.mtd_device = MtdDevice()
+
+    def get_flash_write_targets(self):
+        """Return MTD partition targets and aligned flash write ranges."""
+        self.firmware.seek(0, os.SEEK_END)
+        remaining = self.firmware.tell()
+        self.firmware.seek(0)
+
+        targets = []
+        offset = 0
+        mtd_num = 0
+        while remaining > 0:
+            target = self.mtd_device.get_write_target(
+                mtd_num, offset=offset, write_len=remaining
+            )
+            targets.append(target)
+            offset += target["size"]
+            remaining -= target["size"]
+            mtd_num += 1
+        return targets
 
     def write(self):
         """The uboot ops can write contents to uboot flash"""
@@ -456,6 +735,13 @@ class EnvFirmware(Firmware):
         else:
             raise UpgradeError("EnvFirmware: No env partition found")
 
+    def get_flash_write_targets(self):
+        """Return MTD partition targets for env and env.backup partitions."""
+        return [
+            self.mtd_device.get_write_target(mtd_num)
+            for mtd_num in (self.env_mtd_num, self.env_bk_mtd_num)
+        ]
+
     def write(self):
         """A env firmware can write contents to the env partition"""
         with tempfile.NamedTemporaryFile() as env_default_binary:
@@ -524,20 +810,22 @@ class ForceUpdate():
         print("IOT2050 firmware update started - DO NOT INTERRUPT!")
         print("===================================================")
 
-        self.interactor.progress_bar(info="Updating {}".format(self.firmware_type))
-        self.firmware_obj.write()
+        targets = self.firmware_obj.get_flash_write_targets()
+        with FlashWriteProtectGuard(targets):
+            self.interactor.progress_bar(info="Updating {}".format(self.firmware_type))
+            self.firmware_obj.write()
 
-        firmware_md5 = hashlib.md5()
-        self.firmware.seek(0)
-        firmware_md5.update(self.firmware.read())
+            firmware_md5 = hashlib.md5()
+            self.firmware.seek(0)
+            firmware_md5.update(self.firmware.read())
 
-        read_out_md5  = hashlib.md5()
-        read_out_md5.update(self.firmware_obj.read())
-        self.interactor.progress_bar(start=False)
+            read_out_md5  = hashlib.md5()
+            read_out_md5.update(self.firmware_obj.read())
+            self.interactor.progress_bar(start=False)
 
-        if firmware_md5.hexdigest() != read_out_md5.hexdigest():
-            raise UpgradeError("Firmware digest verification failed",
-               ErrorCode.FLASHING_FAILED.value)
+            if firmware_md5.hexdigest() != read_out_md5.hexdigest():
+                raise UpgradeError("Firmware digest verification failed",
+                   ErrorCode.FLASHING_FAILED.value)
 
 
 class FirmwareUpdate():
@@ -727,23 +1015,32 @@ class FirmwareUpdate():
                 )
                 print("Firmware signature verification complete. Proceeding with update.")
 
-            for firmware_type in self.firmwares:
-                if firmware_type == self.tarball.FIRMWARE_TYPES[2]:
-                    continue
-                self.interactor.progress_bar(info="Updating {}".format(firmware_type))
+            updatable_types = [
+                fw_type for fw_type in self.firmwares
+                if fw_type != self.tarball.FIRMWARE_TYPES[2]
+            ]
+            targets = [
+                target
+                for fw_type in updatable_types
+                for target in self.firmwares[fw_type].get_flash_write_targets()
+            ]
 
-                self.firmwares[firmware_type].write()
+            with FlashWriteProtectGuard(targets):
+                for firmware_type in updatable_types:
+                    self.interactor.progress_bar(info="Updating {}".format(firmware_type))
 
-                self.firmwares[firmware_type].firmware.seek(0)
-                content = self.firmwares[firmware_type].firmware.read()
-                firmware_md5 = self.__get_md5_digest(content)
+                    self.firmwares[firmware_type].write()
 
-                content = self.firmwares[firmware_type].read()
-                read_out_md5 = self.__get_md5_digest(content)
-                self.interactor.progress_bar(start=False)
+                    self.firmwares[firmware_type].firmware.seek(0)
+                    content = self.firmwares[firmware_type].firmware.read()
+                    firmware_md5 = self.__get_md5_digest(content)
 
-                if firmware_md5 != read_out_md5:
-                    raise UpgradeError("Firmware digest verification failed")
+                    content = self.firmwares[firmware_type].read()
+                    read_out_md5 = self.__get_md5_digest(content)
+                    self.interactor.progress_bar(start=False)
+
+                    if firmware_md5 != read_out_md5:
+                        raise UpgradeError("Firmware digest verification failed")
         except UpgradeError as e:
             self.interactor.progress_bar(start=False)
             raise UpgradeError(e.err, e.code)
