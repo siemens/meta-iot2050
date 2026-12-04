@@ -1,0 +1,32 @@
+Source: python-asyncua
+Section: python
+Priority: optional
+Maintainer: Li Hua Qian <huaqian.li@siemens.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ dh-sequence-python3,
+ pybuild-plugin-pyproject,
+ python3-all,
+ python3-hatchling,
+Standards-Version: 4.6.2
+Homepage: https://github.com/FreeOpcUa/opcua-asyncio
+Rules-Requires-Root: no
+
+Package: python3-asyncua
+Architecture: all
+Multi-Arch: foreign
+Depends:
+ python3-aiofiles,
+ python3-aiosqlite,
+ python3-cryptography,
+ python3-dateutil,
+ python3-openssl,
+ python3-sortedcontainers,
+ python3-typing-extensions,
+ python3-tz,
+ ${python3:Depends},
+ ${misc:Depends},
+Description: Pure Python OPC-UA client and server library
+ asyncua (opcua-asyncio) is an asyncio-based pure Python implementation of the
+ OPC Unified Architecture (IEC 62541) protocol supporting both client and
+ server roles as well as command-line inspection tools.

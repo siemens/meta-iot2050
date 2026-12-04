@@ -1,0 +1,12 @@
+#!/usr/bin/make -f
+
+export PYBUILD_NAME = asyncua
+
+# ISAR's deb_debianize defaults debian/changelog to 1970-01-01 (epoch 0),
+# which causes Python wheel/zipfile to fail (ZIP requires timestamps >= 1980).
+ifeq ($(shell [ "$${SOURCE_DATE_EPOCH:-0}" -lt 315532800 ] && echo 1),1)
+export SOURCE_DATE_EPOCH := 315532800
+endif
+
+%:
+	dh $@ --buildsystem=pybuild

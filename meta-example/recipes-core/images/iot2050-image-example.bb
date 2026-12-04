@@ -53,6 +53,7 @@ IMAGE_INSTALL += " \
     ${@ 'firmware-update-package' if d.getVar('QEMU_IMAGE') != '1' else '' } \
     mraa \
     python3-snap7 \
+    python3-asyncua \
     ${@ 'board-conf-tools' if d.getVar('QEMU_IMAGE') != '1' else '' } \
     libteec1 \
     optee-client-dev \
