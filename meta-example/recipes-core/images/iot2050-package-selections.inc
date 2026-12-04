@@ -109,3 +109,9 @@ IOT2050_DEBIAN_COCKPIT_PACKAGES = " \
     cockpit-networkmanager \
     pkexec \
     "
+
+# industrial control / PLC communication support
+IOT2050_DEBIAN_INDUSTRIAL_PACKAGES = " \
+    libsnap7-1 \
+    libsnap7-dev \
+    "
