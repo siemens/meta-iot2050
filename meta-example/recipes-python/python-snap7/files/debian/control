@@ -1,0 +1,27 @@
+Source: python-snap7
+Section: python
+Priority: optional
+Maintainer: Baocheng Su <baocheng.su@siemens.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ dh-sequence-python3,
+ pybuild-plugin-pyproject,
+ python3-all,
+ python3-setuptools,
+ python3-wheel,
+Standards-Version: 4.6.2
+Homepage: https://github.com/gijzelaerr/python-snap7
+Rules-Requires-Root: no
+
+Package: python3-snap7
+Architecture: all
+Multi-Arch: foreign
+Depends:
+ python3-click,
+ python3-rich,
+ ${python3:Depends},
+ ${misc:Depends},
+Description: Pure Python S7 communication library for Siemens PLCs
+ Python-snap7 is a Python library for interfacing with Siemens S7 PLCs. As of
+ version 3.0, the entire S7 protocol stack (TPKT, COTP, and S7) is implemented
+ in pure Python, removing any native C library dependencies.
