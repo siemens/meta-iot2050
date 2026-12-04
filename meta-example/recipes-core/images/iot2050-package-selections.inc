@@ -109,3 +109,17 @@ IOT2050_DEBIAN_COCKPIT_PACKAGES = " \
     cockpit-networkmanager \
     pkexec \
     "
+
+# industrial control / PLC communication support
+IOT2050_DEBIAN_INDUSTRIAL_PACKAGES = " \
+    libsnap7-1 \
+    libsnap7-dev \
+    libopen62541-1.4 \
+    libopen62541-1.4-dev \
+    libopen62541-1.4-tools \
+    libmodbus5 \
+    libmodbus-dev \
+    python3-pymodbus \
+    python3-serial \
+    mbpoll \
+    "

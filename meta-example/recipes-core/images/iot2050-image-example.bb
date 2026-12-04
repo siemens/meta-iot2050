@@ -27,6 +27,7 @@ IMAGE_PREINSTALL += " \
     ${IOT2050_DEBIAN_ALSA_PACKAGES} \
     ${IOT2050_DEBIAN_MULTIARCH_PACKAGES} \
     ${IOT2050_DEBIAN_COCKPIT_PACKAGES} \
+    ${IOT2050_DEBIAN_INDUSTRIAL_PACKAGES} \
     "
 
 IMAGE_PREINSTALL += "${@ ' \
@@ -51,6 +52,8 @@ IMAGE_INSTALL += " \
     iot2050-firmware-update \
     ${@ 'firmware-update-package' if d.getVar('QEMU_IMAGE') != '1' else '' } \
     mraa \
+    python3-snap7 \
+    python3-asyncua \
     ${@ 'board-conf-tools' if d.getVar('QEMU_IMAGE') != '1' else '' } \
     libteec1 \
     optee-client-dev \
