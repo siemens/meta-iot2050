@@ -114,4 +114,7 @@ IOT2050_DEBIAN_COCKPIT_PACKAGES = " \
 IOT2050_DEBIAN_INDUSTRIAL_PACKAGES = " \
     libsnap7-1 \
     libsnap7-dev \
+    libopen62541-1.4 \
+    libopen62541-1.4-dev \
+    libopen62541-1.4-tools \
     "
