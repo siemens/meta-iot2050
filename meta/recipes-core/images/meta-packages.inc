@@ -1,5 +1,5 @@
 ##
-# Copyright (c) Siemens AG, 2025
+# Copyright (c) Siemens AG, 2025-2026
 #
 # Authors:
 #  Li Hua Qian <huaqian.li@siemens.com>
@@ -16,4 +16,5 @@ IOT2050_META_PACKAGES ?= " \
     regen-bootdev-partuuid \
     iot2050-status-led \
     iot2050-switchserialmode \
+    enable-flash-wp \
     "

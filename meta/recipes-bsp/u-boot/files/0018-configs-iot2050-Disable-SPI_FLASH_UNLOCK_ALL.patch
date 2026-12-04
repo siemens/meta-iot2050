@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baocheng Su <baocheng.su@siemens.com>
+Date: Wed, 2 Dec 2026 18:18:39 +0800
+Subject: [PATCH] configs: iot2050: Disable SPI_FLASH_UNLOCK_ALL
+
+CONFIG_SPI_FLASH_UNLOCK_ALL defaults to y in U-Boot. When enabled,
+spi_nor_init() unconditionally clears the software write protection
+bits in SR1 and, for Winbond SPI NOR flashes, clears the non-volatile
+SR3_WPS (Write Protect Selection) bit during startup.
+
+On IOT2050, SPI NOR write protection (such as Winbond WPS-based
+individual block/sector protection) should be preserved across boots
+rather than being silently disabled by SPL or U-Boot proper.
+
+Disable CONFIG_SPI_FLASH_UNLOCK_ALL so U-Boot leaves the SPI NOR flash
+write protection settings untouched.
+
+Signed-off-by: Baocheng Su <baocheng.su@siemens.com>
+---
+ configs/iot2050_defconfig | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/configs/iot2050_defconfig b/configs/iot2050_defconfig
+index fd8696df22f6..b332c7772a96 100644
+--- a/configs/iot2050_defconfig
++++ b/configs/iot2050_defconfig
+@@ -158,3 +158,4 @@ CONFIG_WDT_K3_RTI=y
+ # CONFIG_K3_RPROC_FIRMWARE_AUTH is not set
+ CONFIG_WDT_K3_RTI_LOAD_FW=y
+ CONFIG_FS_FAT=y
++# CONFIG_SPI_FLASH_UNLOCK_ALL is not set

@@ -1,0 +1,23 @@
+#
+# Copyright (c) Siemens AG, 2026
+#
+# SPDX-License-Identifier: MIT
+#
+
+[Unit]
+Description=Enable SPI-NOR flash write protection on first boot
+Conflicts=shutdown.target
+After=systemd-modules-load.service local-fs.target patch-u-boot-env.service
+Before=iot2050-fwu.service shutdown.target
+ConditionPathIsReadWrite=/etc
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+SyslogIdentifier=enable-flash-wp
+# Prefix '-' ensures errors are logged without failing or degrading boot.
+ExecStart=-/usr/share/enable-flash-wp/enable-flash-wp.sh
+ExecStartPost=-/bin/systemctl disable enable-flash-wp-on-first-boot.service
+
+[Install]
+WantedBy=multi-user.target
