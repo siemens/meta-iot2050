@@ -117,4 +117,9 @@ IOT2050_DEBIAN_INDUSTRIAL_PACKAGES = " \
     libopen62541-1.4 \
     libopen62541-1.4-dev \
     libopen62541-1.4-tools \
+    libmodbus5 \
+    libmodbus-dev \
+    python3-pymodbus \
+    python3-serial \
+    mbpoll \
     "
