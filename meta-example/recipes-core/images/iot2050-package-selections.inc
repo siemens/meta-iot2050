@@ -45,8 +45,6 @@ IOT2050_DEBIAN_DEBUG_PACKAGES = " \
     autoconf \
     autotools-dev \
     default-jdk \
-    mosquitto \
-    mosquitto-clients \
     nodejs \
     npm \
     teamd \
@@ -122,4 +120,16 @@ IOT2050_DEBIAN_INDUSTRIAL_PACKAGES = " \
     python3-pymodbus \
     python3-serial \
     mbpoll \
+    mosquitto \
+    mosquitto-clients \
+    libmosquitto1 \
+    libmosquitto-dev \
+    libmosquittopp1 \
+    libmosquittopp-dev \
+    libpaho-mqtt1.3 \
+    libpaho-mqtt-dev \
+    libpaho-mqttpp3-1 \
+    libpaho-mqttpp-dev \
+    python3-paho-mqtt \
+    python3-asyncio-mqtt \
     "
