@@ -133,3 +133,9 @@ IOT2050_DEBIAN_INDUSTRIAL_PACKAGES = " \
     python3-paho-mqtt \
     python3-asyncio-mqtt \
     "
+
+# vpn client support
+IOT2050_DEBIAN_VPN_PACKAGES = " \
+    openvpn \
+    network-manager-openvpn \
+    "
