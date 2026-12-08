@@ -24,8 +24,11 @@ SRC_URI = " \
     file://cockpit.socket.d/override.conf \
     file://iot2050-board-marker.service \
     file://postinst \
+    file://iot2050-cockpit-customization.triggers \
     file://force-english-cockpit.py \
+    file://hide-hwinfo-link.py \
     file://branding.css \
+    file://iot2050-overview.css \
     "
 
 do_install() {
@@ -35,6 +38,8 @@ do_install() {
     install -m 755 ${WORKDIR}/refresh-issue ${D}/usr/lib/iot2050/cockpit/refresh-issue
     install -m 755 ${WORKDIR}/force-english-cockpit.py \
         ${D}/usr/lib/iot2050/cockpit/force-english-cockpit.py
+    install -m 755 ${WORKDIR}/hide-hwinfo-link.py \
+        ${D}/usr/lib/iot2050/cockpit/hide-hwinfo-link.py
 
     install -d -m 755 ${D}/usr/lib/NetworkManager/dispatcher.d
     install -m 755 ${WORKDIR}/90-iot2050-cockpit-issue-update ${D}/usr/lib/NetworkManager/dispatcher.d/
@@ -69,4 +74,9 @@ do_install() {
         ${D}/usr/share/cockpit/branding/debian/siemens-logo.svg
     ln -s /usr/share/iot2050/branding/logo/sie-logo-petrol-rgb.svg \
         ${D}/usr/share/cockpit/branding/default/siemens-logo.svg
+
+    # --- System overview customization ---
+    install -d -m 755 ${D}/usr/share/cockpit/systemd
+    install -m 644 ${WORKDIR}/iot2050-overview.css \
+        ${D}/usr/share/cockpit/systemd/iot2050-overview.css
 }

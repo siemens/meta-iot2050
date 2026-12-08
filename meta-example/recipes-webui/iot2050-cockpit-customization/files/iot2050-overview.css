@@ -1,0 +1,6 @@
+/* SPDX-License-Identifier: MIT */
+/* Hide the "View hardware details" footer link in the System information card. */
+.system-information .pf-v6-c-card__footer,
+.system-information [class*="-c-card__footer"] {
+    display: none !important;
+}
