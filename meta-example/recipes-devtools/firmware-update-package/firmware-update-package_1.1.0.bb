@@ -10,6 +10,7 @@
 DESCRIPTION = "Generate The Firmware Update Package"
 MAINTAINER = "Li Hua Qian <huaqian.li@siemens.com>"
 PR = "1"
+CHANGELOG_V = "${PV}-${PR}"
 
 inherit dpkg iot2050-demo-signing-warning
 

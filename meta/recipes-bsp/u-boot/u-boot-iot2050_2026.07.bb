@@ -12,6 +12,7 @@
 require u-boot-iot2050.inc
 
 PR = "1"
+CHANGELOG_V = "${PV}-${PR}"
 
 SRC_URI += " \
     https://git.u-boot-project.org/u-boot/u-boot/-/archive/v${PV}/u-boot-v${PV}.tar.bz2 \

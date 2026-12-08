@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 PR = "1"
+CHANGELOG_V = "${PV}-${PR}"
 
 DESCRIPTION = "IOT2050 Firmware Center Cockpit plugin"
 MAINTAINER = "Siemens AG"

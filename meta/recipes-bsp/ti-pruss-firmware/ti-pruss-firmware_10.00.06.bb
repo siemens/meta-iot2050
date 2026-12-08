@@ -8,6 +8,7 @@
 # COPYING.MIT file in the top-level directory.
 #
 PR = "1"
+CHANGELOG_V = "${PV}-${PR}"
 inherit dpkg-raw
 
 def get_prueth_fw(d, file, sha=''):

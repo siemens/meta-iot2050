@@ -11,6 +11,7 @@
 inherit dpkg-raw
 
 PR="1"
+CHANGELOG_V = "${PV}-${PR}"
 
 DESCRIPTION = "This service provides the option to install on eMMC during first boot"
 

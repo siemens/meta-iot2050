@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 PR = "1"
+CHANGELOG_V = "${PV}-${PR}"
 
 DESCRIPTION = "SM firmware backends for the IOT2050 firmware task core"
 MAINTAINER = "Siemens AG"

@@ -9,6 +9,7 @@
 #
 
 PR = "1"
+CHANGELOG_V = "${PV}-${PR}"
 
 DESCRIPTION = "IOT2050 Customized External Signal Module Firmware Update"
 MAINTAINER = "huaqian.li@siemens.com"

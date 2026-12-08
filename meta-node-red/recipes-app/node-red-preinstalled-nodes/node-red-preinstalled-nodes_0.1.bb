@@ -9,6 +9,7 @@
 #
 
 PR = "2"
+CHANGELOG_V = "${PV}-${PR}"
 
 inherit dpkg-raw
 
