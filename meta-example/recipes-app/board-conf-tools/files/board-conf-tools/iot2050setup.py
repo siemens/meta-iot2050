@@ -27,14 +27,31 @@ NODE_RED_SETTINGS_FILE = '/etc/node-red/settings.js'
 
 def threadDecorator(func):
     def wrapper(*args, **kwargs):
-        thread = threading.Thread(target=func, args=args, kwargs=kwargs, daemon=True)
+        error = []
+
+        def target():
+            try:
+                func(*args, **kwargs)
+            except Exception as e:
+                error.append(e)
+
+        thread = threading.Thread(target=target, daemon=True)
         thread.start()
         thread.join(3)
+        screen = args[0].topmenu.gscreen if args and hasattr(args[0], 'topmenu') else TopMenu().gscreen
         if thread.is_alive():
-            ButtonChoiceWindow(screen=TopMenu().gscreen,
-                               title='Warnning',
+            ButtonChoiceWindow(screen=screen,
+                               title='Warning',
                                text='Configuration may not take effect',
                                buttons=['Ok'])
+            return False
+        if error:
+            ButtonChoiceWindow(screen=screen,
+                               title='Error',
+                               text=f'Failed to configure Arduino I/O.\nThe pin may be in use by another application.\n\nDetails: {error[0]}',
+                               buttons=['Ok'])
+            return False
+        return True
     return wrapper
 
 
@@ -477,8 +494,8 @@ class ArduinoIoMode(BoardConfigurationUtility):
                 gpioIndex = lbGpio.current()
                 dirIndex = lbDir.current()
                 pullmodeIndex = lbPullMode.current()
-                self.gpioButtonOkProcess(gpioIndex, dirIndex, pullmodeIndex)
-                self.__saveConfig()
+                if self.gpioButtonOkProcess(gpioIndex, dirIndex, pullmodeIndex):
+                    self.__saveConfig()
 
     @threadDecorator
     def gpioButtonOkProcess(self, gpioIndex, dirIndex, pullmodeIndex):
@@ -507,8 +524,8 @@ class ArduinoIoMode(BoardConfigurationUtility):
                                            width=40)
         if btnchoicewind == 'cancel':
             return
-        self.arduinoI2cChoice(btnchoicewind)
-        self.__saveConfig()
+        if self.arduinoI2cChoice(btnchoicewind):
+            self.__saveConfig()
 
     @threadDecorator
     def arduinoI2cChoice(self, select):
@@ -526,8 +543,8 @@ class ArduinoIoMode(BoardConfigurationUtility):
                                            width=40)
         if btnchoicewind == 'cancel':
             return
-        self.arduinoSpiChoice(btnchoicewind)
-        self.__saveConfig()
+        if self.arduinoSpiChoice(btnchoicewind):
+            self.__saveConfig()
 
     @threadDecorator
     def arduinoSpiChoice(self, select):
@@ -551,8 +568,8 @@ class ArduinoIoMode(BoardConfigurationUtility):
         if buttonbar.buttonPressed(result) == 'cancel':
             return
         else:
-            self.uartButtonOkProcess()
-            self.__saveConfig()
+            if self.uartButtonOkProcess():
+                self.__saveConfig()
 
     @threadDecorator
     def uartButtonOkProcess(self):
@@ -589,8 +606,8 @@ class ArduinoIoMode(BoardConfigurationUtility):
         if buttonbar.buttonPressed(result) == 'cancel':
             return
         else:
-            self.pwmButtonOkProcess()
-            self.__saveConfig()
+            if self.pwmButtonOkProcess():
+                self.__saveConfig()
 
     @threadDecorator
     def pwmButtonOkProcess(self):
@@ -620,8 +637,8 @@ class ArduinoIoMode(BoardConfigurationUtility):
         if buttonbar.buttonPressed(result) == 'cancel':
             return
         else:
-            self.adcButtonOkProcess()
-            self.__saveConfig()
+            if self.adcButtonOkProcess():
+                self.__saveConfig()
 
     @threadDecorator
     def adcButtonOkProcess(self):
