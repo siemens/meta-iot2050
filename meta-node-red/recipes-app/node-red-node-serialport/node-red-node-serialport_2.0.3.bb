@@ -9,6 +9,7 @@
 #
 
 PR = "3"
+CHANGELOG_V = "${PV}-${PR}"
 
 inherit node-red-module
 inherit npm

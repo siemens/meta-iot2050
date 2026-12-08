@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 PR = "1"
+CHANGELOG_V = "${PV}-${PR}"
 
 DESCRIPTION = "Shared Python helpers for IOT2050 firmware services"
 MAINTAINER = "Siemens AG"

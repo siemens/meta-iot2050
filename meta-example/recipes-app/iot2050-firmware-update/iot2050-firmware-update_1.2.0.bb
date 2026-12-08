@@ -10,6 +10,7 @@
 #
 
 PR = "1"
+CHANGELOG_V = "${PV}-${PR}"
 
 DESCRIPTION = "OSPI Firmware Update Scripts"
 MAINTAINER = "chao.zeng@siemens.com"
@@ -86,7 +87,7 @@ do_install() {
 }
 
 do_deploy_deb:append() {
-    cp -f "${WORKDIR}/${PN}_${PV}_arm64.deb" "${DEPLOY_DIR_IMAGE}/"
+    cp -f "${WORKDIR}/${PN}_${CHANGELOG_V}_arm64.deb" "${DEPLOY_DIR_IMAGE}/"
 }
 
 do_deploy_deb[dirs] = "${DEPLOY_DIR_IMAGE}"

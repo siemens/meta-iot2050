@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: MIT
 
 PR = "1"
+CHANGELOG_V = "${PV}-${PR}"
 
 inherit initramfs-hook
 

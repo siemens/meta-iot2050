@@ -11,6 +11,7 @@ inherit dpkg-raw
 DESCRIPTION = "Trust Center PPKI credential for IOT2050"
 
 PR = "1"
+CHANGELOG_V = "${PV}-${PR}"
 
 SRC_URI:append:trust-center = " \
     file://keystore \

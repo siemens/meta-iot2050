@@ -11,6 +11,7 @@ inherit dpkg
 DESCRIPTION = "Secure Boot OTP key provisioning tool"
 
 PR = "1"
+CHANGELOG_V = "${PV}-${PR}"
 
 DEBIAN_BUILD_DEPENDS = "openssl, u-boot-tools, device-tree-compiler"
 
@@ -88,7 +89,7 @@ do_prepare_build() {
 
 dpkg_runbuild:append() {
     # remove keys from source archive
-    gunzip ${WORKDIR}/${PN}_${PV}.tar.gz
-    tar --delete -f ${WORKDIR}/${PN}_${PV}.tar ${PN}-${PV}/keys
-    gzip ${WORKDIR}/${PN}_${PV}.tar
+    gunzip ${WORKDIR}/${PN}_${CHANGELOG_V}.tar.gz
+    tar --delete -f ${WORKDIR}/${PN}_${CHANGELOG_V}.tar ${PN}-${PV}/keys
+    gzip ${WORKDIR}/${PN}_${CHANGELOG_V}.tar
 }

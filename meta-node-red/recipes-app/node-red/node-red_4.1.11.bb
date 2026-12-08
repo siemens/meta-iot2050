@@ -13,6 +13,7 @@
 # provided in meta-node-red/classes/npm.bbclass.
 
 PR = "1"
+CHANGELOG_V = "${PV}-${PR}"
 
 inherit npm
 require recipes-app/node-red/node-red-home.inc
