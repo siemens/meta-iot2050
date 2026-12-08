@@ -4,7 +4,7 @@ inherit dpkg-raw
 DESCRIPTION = "Cockpit-facing Node-RED activation and isolated HTTPS gateway"
 DEBIAN_DEPENDS = "iot2050-node-red-auth, node-red, nginx, python3-dbus, python3-gi, polkitd, openssl, systemd"
 DEPENDS = "iot2050-node-red-auth node-red"
-
+PR = "1"
 SRC_URI = "file://control.py file://dbus-service.py file://gate file://nginx.conf file://nginx-runtime.conf \
     file://node-red.conf file://com.siemens.iot2050.NodeRed.conf \
     file://com.siemens.iot2050.NodeRed.service file://com.siemens.iot2050.node-red.policy \
