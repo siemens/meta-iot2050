@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baocheng Su <baocheng.su@siemens.com>
+Date: Tue, 8 Dec 2026 10:30:00 +0800
+Subject: [PATCH] gpio: initialize gpiod_handle to -1 for chardev v2 error
+ paths
+
+In struct _gpio_group, gpiod_handle and line_request_fd share a union
+and are zero-initialized by calloc(). When using GPIO chardev v2, both
+mraa_gpio_init_by_name() and mraa_gpio_chardev_init() left
+gpiod_handle/line_request_fd as 0 until mraa_gpiod_get_lines_request()
+succeeded.
+
+If mraa_gpiod_get_lines_request() failed (e.g. EBUSY when another
+process already holds the GPIO line) or a prior allocation failed,
+mraa_gpio_close() -> _mraa_free_gpio_groups() checked
+`if (gpio_iter->gpiod_handle != -1)` and called close(0), inadvertently
+closing the process's stdin file descriptor.
+
+Initialize gpiod_handle/line_request_fd to -1 unconditionally as soon
+as a gpio_group is marked as required. Also close chip_fd on early
+allocation failures in mraa_gpio_init_by_name().
+
+Signed-off-by: Baocheng Su <baocheng.su@siemens.com>
+---
+ src/gpio/gpio.c | 11 ++++++-----
+ 1 file changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/src/gpio/gpio.c b/src/gpio/gpio.c
+--- a/src/gpio/gpio.c
++++ b/src/gpio/gpio.c
+@@ -196,12 +196,14 @@
+     dev = (mraa_gpio_context) calloc(1, sizeof(struct _gpio));
+     if (dev == NULL) {
+         syslog(LOG_CRIT, "[GPIOD_INTERFACE]: Failed to allocate memory for context");
++        close(chip_fd);
+         return NULL;
+     }
+ 
+     dev->pin_to_gpio_table = malloc(sizeof(int));
+     if (dev->pin_to_gpio_table == NULL) {
+         syslog(LOG_CRIT, "[GPIOD_INTERFACE]: Failed to allocate memory for internal member");
++        close(chip_fd);
+         mraa_gpio_close(dev);
+         return NULL;
+     }
+@@ -213,12 +215,14 @@
+     dev->gpio_group = calloc(1, sizeof(struct _gpio_group));
+     if (dev->gpio_group == NULL) {
+         syslog(LOG_CRIT, "[GPIOD_INTERFACE]: Failed to allocate memory for internal member");
++        close(chip_fd);
+         mraa_gpio_close(dev);
+         return NULL;
+     }
+ 
+     dev->gpio_group->is_required = 1;
+     dev->gpio_group->dev_fd = chip_fd;
++    dev->gpio_group->gpiod_handle = -1;
+     dev->gpio_group->gpio_chip = chip_number;
+     dev->gpio_group->gpio_lines = calloc(1, sizeof(unsigned int));
+     if (dev->gpio_group->gpio_lines == NULL) {
+@@ -230,7 +234,6 @@
+     dev->gpio_group->num_gpio_lines = 1;
+ 
+     if (chardev_api_ver == 1) {
+-        dev->gpio_group->gpiod_handle = -1;
+         dev->gpio_group->event_handles = NULL;
+     } else {
+         int line_request_fd = mraa_gpiod_get_lines_request(chip_fd, dev->gpio_group->gpio_lines, 1);
+@@ -442,9 +445,7 @@
+ 
+             gpio_group[chip_id].dev_fd = cinfo->chip_fd;
+             gpio_group[chip_id].is_required = 1;
+-            if (chardev_ver == 1) {
+-                gpio_group[chip_id].gpiod_handle = -1;
+-            }
++            gpio_group[chip_id].gpiod_handle = -1;
+ 
+             free(cinfo);
+         }
+-- 
+2.43.0
