@@ -2,6 +2,12 @@
 
 set -e
 
+if [ "$1" = "triggered" ]; then
+	/usr/lib/iot2050/cockpit/force-english-cockpit.py
+	/usr/lib/iot2050/cockpit/hide-hwinfo-link.py
+	exit 0
+fi
+
 systemctl daemon-reload >/dev/null 2>&1 || true
 
 if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] || \
@@ -23,3 +29,7 @@ fi
 # top-level `locales` field. Keep the translation assets installed, but hide
 # the menu while the product uses the English-only UI policy.
 /usr/lib/iot2050/cockpit/force-english-cockpit.py
+
+# Inject iot2050-overview.css into Cockpit's system overview page to hide the
+# "View hardware details" footer link in the System information card.
+/usr/lib/iot2050/cockpit/hide-hwinfo-link.py
