@@ -10,6 +10,7 @@ in the repository root.
 
 | Topic | File | TL;DR |
 |-------|------|-------|
+| Web console user manual | [SIMATIC IOT2050 Web Console User Manual](user-manual/iot2050-web-user-guide.md) | Connecting, first-boot setup, daily checks, troubleshooting, and authorized maintenance. |
 | Layer architecture | [layer-architecture](design/layer-architecture.md) | Modular split of core vs feature/variant layers. |
 | Build configuration (menu & manual) | [build-config](design/build-config.md) | TUI vs manual fragment chaining, Example/Dev auth profiles, and local verification. |
 | First-boot onboarding details | [firstboot-onboarding.md](design/firstboot-onboarding.md) | End-to-end onboarding control flow, gateway topology, and runtime handoff. |
