@@ -77,7 +77,7 @@ Scope: U-Boot, TF-A, OP-TEE, kernel, firmware blobs, minimal images.
 Contains new `meta/recipes-core/images/meta-packages.inc` aggregating
 common base meta packages.
 
-> For more details, see the [Core BSP README](../meta/README.md).
+> For more details, see the [Core BSP README](../../meta/README.md).
 
 ### Example & Demo: meta-example/
 Scope: Demonstration applications and the canonical example images
@@ -86,7 +86,7 @@ Provides `conf/include/iot2050-features.inc` centralizing soft feature flags
 (all default to disabled). Carries helper meta packages for bundling
 optional app sets.
 
-> For more details, see the [Example Layer README](../meta-example/README.md).
+> For more details, see the [Example Layer README](../../meta-example/README.md).
 
 ### Node-RED Feature: meta-node-red/
 Scope: Node-RED core plus curated pre-installed nodes and industrial
@@ -94,21 +94,21 @@ protocol plugins. Layer `conf/layer.conf` force-loads
 `meta-node-red-packages.inc` (defines `IOT2050_META_NODE_RED_PACKAGES`). Image
 recipes decide (via flags) whether to append those packages.
 
-> For more details, see the [Node-RED Layer README](../meta-node-red/README.md).
+> For more details, see the [Node-RED Layer README](../../meta-node-red/README.md).
 
 ### Hailo AI Accelerator: meta-hailo/
 Scope: Hailo firmware, runtime, kernel integration and any tuning
 fragments. Pattern: `meta-hailo-packages.inc` publishes
 `IOT2050_META_HAILO_PACKAGES` (default empty if feature disabled elsewhere).
 
-> For more details, see the [Hailo AI Layer README](../meta-hailo/README.md).
+> For more details, see the [Hailo AI Layer README](../../meta-hailo/README.md).
 
 ### SM Variant / Extended Modules: meta-sm/
 Scope: SM variant support: configuration web UI, EIO manager, event recording,
 proximity / sensor drivers, variant DTBs. Provides `meta-sm-packages.inc` for
 aggregated packages and SM-specific DTB list extension.
 
-> For more details, see the [SM Variant Layer README](../meta-sm/README.md).
+> For more details, see the [SM Variant Layer README](../../meta-sm/README.md).
 
 ## Feature Toggle Strategy
 

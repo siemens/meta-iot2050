@@ -31,7 +31,7 @@ The corresponding implementation and feature documentation are:
 
 - [Firmware Center](firmware-center.md)
 - [Device Admin](iot2050-device-admin.md)
-- [EIO Config Cockpit README](../meta-sm/recipes-app/iot2050-cockpit-eio-config/README.md)
+- [EIO Config Cockpit README](../../meta-sm/recipes-app/iot2050-cockpit-eio-config/README.md)
 
 The current navigation is intentionally flat within Cockpit's standard
 sections:

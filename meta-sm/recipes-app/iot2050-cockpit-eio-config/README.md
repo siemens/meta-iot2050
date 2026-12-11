@@ -114,4 +114,4 @@ deploy/retrieve interface, but the UI no longer depends on it.
 ## Related
 
 - CLI source: [meta-sm/recipes-app/iot2050-eio-manager/files/iot2050-eio-cli.py](../iot2050-eio-manager/files/iot2050-eio-cli.py)
-- Cockpit integration architecture: [doc/cockpit-architecture.md](../../../doc/cockpit-architecture.md)
+- Cockpit integration architecture: [doc/design/cockpit-architecture.md](../../../doc/design/cockpit-architecture.md)

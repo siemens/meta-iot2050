@@ -1,7 +1,7 @@
 # meta-example – IoT2050 Demo / Example Layer
 
 _Applies to meta-iot2050 v1.6.0+ (modular layer architecture)._ See the
-top-level `README.md` and `doc/layer-architecture.md` for the broader
+top-level `README.md` and `doc/design/layer-architecture.md` for the broader
 architectural rationale.
 
 ## Overview
@@ -50,7 +50,7 @@ IOT2050_HAILO_SUPPORT    ?= "0"
 ```
 
 The example image descriptors set these flags through KAS fragments. See the
-[build configuration guide](../doc/build-config.md) for composition details.
+[build configuration guide](../doc/design/build-config.md) for composition details.
 
 ## How to Use This Layer
 
@@ -75,16 +75,16 @@ fragments, and maintain the resulting image recipe in a downstream layer.
 
 This layer is for demonstration purposes. Before productization:
 
-- Follow the [demo signing key policy](../doc/build-config.md#demo-signing-keys).
+- Follow the [demo signing key policy](../doc/design/build-config.md#demo-signing-keys).
 - Remove unneeded developer utilities introduced by this layer.
 - Rebuild with reproducibility fragments (`package-lock.yml`, optional
   `debian-mirror.yml`) for audit trails.
 
 ## Related Documentation
 
-- Top-level composition & fragments: `doc/build-config.md`
-- Layer architecture & migration: `doc/layer-architecture.md`
-- SWUpdate flow: `doc/swupdate.md`
+- Top-level composition & fragments: `doc/design/build-config.md`
+- Layer architecture & migration: `doc/design/layer-architecture.md`
+- SWUpdate flow: `doc/design/swupdate.md`
 
 ## Maintainers
 

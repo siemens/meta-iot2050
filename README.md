@@ -7,9 +7,9 @@
 
 ## Overview
 
-![Product Overview](doc/res/products.jpg)
+![Product Overview](doc/design/res/products.jpg)
 
-![SM Connection](doc/res/sm_connection.png)
+![SM Connection](doc/design/res/sm_connection.png)
 
 The Siemens IOT2050 is an industrial-grade Internet of Things (IoT) gateway
 designed for edge computing applications. It serves as a versatile platform
@@ -67,7 +67,7 @@ Or use `kas-container build`:
 ./kas-container build kas-iot2050-example.yml
 ```
 
-More composition patterns: [build-config](doc/build-config.md#manual-composition)
+More composition patterns: [build-config](doc/design/build-config.md#manual-composition)
 
 After the build completes, the final image is located at:
 `build/tmp/deploy/images/iot2050/iot2050-image-example-iot2050-debian-iot2050.wic`
@@ -77,7 +77,7 @@ To clean the build result:
 ./kas-container --isar clean
 ```
 
-For a more detailed reference, please visit [build-config](doc/build-config.md).
+For a more detailed reference, please visit [build-config](doc/design/build-config.md).
 
 ## Deploy
 
@@ -105,7 +105,7 @@ using `ifconfig` and then connect via SSH.
 
 The example image has no preconfigured login: the first boot presents an
 onboarding page where you set the hostname and create the first administrator
-account. See [first-boot onboarding](doc/firstboot-onboarding.md).
+account. See [first-boot onboarding](doc/design/firstboot-onboarding.md).
 
 ### Installing the image on the eMMC (IOT2050 Advanced only)
 
@@ -269,7 +269,7 @@ Legend: ✅ = implicit / already included in example image & SWUpdate images, �
 | ➕ SDK (fragment) | Cross-toolchain + sysroot | [`sdk.yml`](kas/opt/sdk.yml) or menu | Example/SWUpdate builds |
 | ➕ QEMU (fragment usage) | Emulation add-on (alternate view) | `:kas-iot2050-qemu.yml` | Minimal or example builds |
 
-See also composition reference: [build-config](doc/build-config.md#image-types-choices--glossary).
+See also composition reference: [build-config](doc/design/build-config.md#image-types-choices--glossary).
 
 *Note:* Boot firmware & firmware update descriptors build only boot chain
 components (no rootfs image). Combine image descriptors separately when you
@@ -277,14 +277,14 @@ need full system images.
 
 Additional infrastructure / reproducibility / provisioning fragments (RT
 kernel, package locking, RPMB setup, upstream kernel, mirror override): see
-[Fragment Catalog](doc/fragment-catalog.md).
+[Fragment Catalog](doc/design/fragment-catalog.md).
 
 ## Documentation
 
 Index landing page: [docs index](doc/README.md).
 
 For the complete architecture rationale and migration, see:
-[layer-architecture](doc/layer-architecture.md).
+[layer-architecture](doc/design/layer-architecture.md).
 
 
 ## License
