@@ -75,8 +75,8 @@ higher-priority layer.
 
 ## Related Documentation
 
-- Composition and fragments: [doc/build-config.md](../doc/build-config.md)
-- Architecture rationale: [doc/layer-architecture.md](../doc/layer-architecture.md)
+- Composition and fragments: [doc/design/build-config.md](../doc/design/build-config.md)
+- Architecture rationale: [doc/design/layer-architecture.md](../doc/design/layer-architecture.md)
 - Example layer overview: [meta-example/README.md](../meta-example/README.md)
 
 ## Maintainers
