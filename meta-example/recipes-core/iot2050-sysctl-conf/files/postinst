@@ -1,0 +1,15 @@
+#!/bin/sh
+#
+# Copyright (c) Siemens AG, 2026
+#
+# Authors:
+#  Baocheng Su <baocheng.su@siemens.com>
+#
+# SPDX-License-Identifier: MIT
+#
+
+set -eu
+
+if [ -d /run/systemd/system ]; then
+    /usr/lib/systemd/systemd-sysctl /etc/sysctl.d/99-iot2050-network-hardening.conf || true
+fi
