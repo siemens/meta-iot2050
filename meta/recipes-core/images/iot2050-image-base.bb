@@ -10,6 +10,10 @@
 require recipes-core/images/meta-packages.inc
 require recipes-core/images/efibootguard.inc
 
+# Timestamp used for signing the .efi artifacts
+require classes/git-timestamp.bbclass
+SOURCE_DATE_EPOCH := "${@get_git_tag_timestamp(d)}"
+
 inherit image
 
 DESCRIPTION = "IOT2050 Debian Base Image"
