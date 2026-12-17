@@ -21,6 +21,7 @@ map $http_cookie $iot2050_cockpit_cookie {
 server {
     listen 80;
     listen [::]:80;
+    server_tokens off;
 
     return 301 https://$host$request_uri;
 }
@@ -34,12 +35,22 @@ server {
 
     ssl_certificate /etc/iot2050/web-gateway/tls.crt;
     ssl_certificate_key /etc/iot2050/web-gateway/tls.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers ECDHE+AESGCM:ECDHE+CHACHA20;
+    ssl_prefer_server_ciphers on;
+    ssl_ecdh_curve X25519:secp384r1:secp256r1;
+    gzip off;
+    server_tokens off;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
     client_max_body_size 64k;
 
     location = /oss {
         alias /usr/share/iot2050/oss-clearing/${OSS_ARCHIVE};
         default_type application/zip;
         add_header Content-Disposition 'attachment; filename="${OSS_ARCHIVE}"' always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
     }
 
     location / {
