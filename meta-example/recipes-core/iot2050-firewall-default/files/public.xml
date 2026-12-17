@@ -6,5 +6,7 @@
   <!-- HTTP/HTTPS: nginx web gateway (onboarding, Cockpit) -->
   <port protocol="tcp" port="80"/>
   <port protocol="tcp" port="443"/>
+  <icmp-block name="timestamp-request"/>
+  <icmp-block name="timestamp-reply"/>
   <forward/>
 </zone>
