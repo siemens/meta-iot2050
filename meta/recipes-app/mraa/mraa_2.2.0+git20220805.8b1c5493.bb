@@ -8,7 +8,7 @@
 # COPYING.MIT file in the top-level directory.
 #
 
-PR = "7"
+PR = "8"
 
 inherit dpkg
 
@@ -34,6 +34,7 @@ SRC_URI += "git://github.com/eclipse/mraa.git;protocol=https;branch=master \
             file://0017-iot2050-add-GPIO-chardev-v2-and-revision-aware-pinmu.patch \
             file://0018-gpio-initialize-gpiod_handle-before-error-paths.patch \
             file://20-mraa-permissions.rules \
+            file://iot2050-hardware.conf \
             file://rules"
 
 CHANGELOG_V = "${PV}-${PR}"
@@ -58,6 +59,10 @@ do_prepare_build() {
     deb_debianize
     
     cp ${WORKDIR}/20-mraa-permissions.rules ${S}/debian/20-mraa-permissions.rules
-    echo "debian/20-mraa-permissions.rules etc/udev/rules.d" > ${S}/debian/install
+	cp ${WORKDIR}/iot2050-hardware.conf ${S}/debian/iot2050-hardware.conf
+	cat > ${S}/debian/install <<EOF
+debian/20-mraa-permissions.rules etc/udev/rules.d
+debian/iot2050-hardware.conf usr/lib/tmpfiles.d
+EOF
     echo "usr/share/java/mraa.jar usr/share/java/mraa-${PV}.jar" > ${S}/debian/mraa.links
 }
