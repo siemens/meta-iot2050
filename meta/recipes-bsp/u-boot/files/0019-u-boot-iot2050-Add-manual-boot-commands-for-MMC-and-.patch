@@ -1,0 +1,44 @@
+From e653c339cdf991488c541f56abd7fe36c5943aba Mon Sep 17 00:00:00 2001
+From: Rakesh Kumar <kumar.rakesh@siemens.com>
+Date: Mon, 21 Dec 2026 01:15:56 +0530
+Subject: [PATCH] u-boot-iot2050: Add manual boot commands for MMC and USB
+
+The migration from distro boot to U-Boot Standard Boot removed
+the automatically generated bootcmd_mmc* and bootcmd_usb* environment
+variables.
+
+Although automatic boot discovery is available through bootflow
+scan, there are no equivalent convenient commands for manually
+selecting an individual MMC or USB boot device from the U-Boot console.
+Add board-specific environment variables for manually booting from
+MMC and USB devices using the Standard Boot framework.
+
+The commands use bootflow scan with an explicit boot device,
+preserving the existing EFI boot architecture without reintroducing the
+legacy distro boot implementation.
+
+Signed-off-by: Rakesh Kumar <kumar.rakesh@siemens.com>
+---
+ board/siemens/iot2050/iot2050.env | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/board/siemens/iot2050/iot2050.env b/board/siemens/iot2050/iot2050.env
+index 8cbc6c6243c..60256a6f15d 100644
+--- a/board/siemens/iot2050/iot2050.env
++++ b/board/siemens/iot2050/iot2050.env
+@@ -10,6 +10,12 @@
+
+ /* Basic boards remove the unavailable mmc1 target at runtime. */
+ boot_targets=mmc1 mmc0 usb0 usb1 usb2
++/* Manual boot commands using Standard Boot */
++bootcmd_mmc0=bootflow scan -lb mmc0
++bootcmd_mmc1=bootflow scan -lb mmc1
++bootcmd_usb0=bootdev hunt usb; bootflow scan -lb usb0
++bootcmd_usb1=bootdev hunt usb; bootflow scan -lb usb1
++bootcmd_usb2=bootdev hunt usb; bootflow scan -lb usb2
+
+ usb_pgood_delay=900
+
+--
+2.39.5
+
