@@ -1,0 +1,43 @@
+#!/bin/sh
+# Copyright (c) Siemens AG, 2026
+# SPDX-License-Identifier: MIT
+
+set -eu
+
+# Some attributes (e.g. GPIO edge) are optional.
+set_access() {
+    mode=$1
+    shift
+    for attr in "$@"; do
+        [ -f "$attr" ] || continue
+        chgrp "$SUBSYSTEM" "$attr"
+        chmod "$mode" "$attr"
+    done
+}
+
+dev=/sys$DEVPATH
+case "$SUBSYSTEM" in
+    gpio)
+        if [ -f "$dev/base" ]; then
+            set_access 0220 /sys/class/gpio/export /sys/class/gpio/unexport
+        else
+            set_access 0660 "$dev/value" "$dev/direction" "$dev/edge" "$dev/active_low"
+        fi
+        ;;
+    pwm)
+        if [ "$ACTION" = add ]; then
+            set_access 0220 "$dev/export" "$dev/unexport"
+            # Include channels exported before coldplug.
+            set -- "$dev"/pwm[0-9]*
+        else
+            set -- "$dev/$EXPORT"
+        fi
+        for channel do
+            set_access 0660 "$channel/period" "$channel/duty_cycle" \
+                "$channel/polarity" "$channel/enable"
+        done
+        ;;
+    iio)
+        set_access 0440 "$dev"/in_voltage*_raw
+        ;;
+esac

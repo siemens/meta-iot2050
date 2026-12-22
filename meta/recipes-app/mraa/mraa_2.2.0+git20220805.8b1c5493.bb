@@ -8,7 +8,7 @@
 # COPYING.MIT file in the top-level directory.
 #
 
-PR = "7"
+PR = "8"
 
 inherit dpkg
 
@@ -34,6 +34,9 @@ SRC_URI += "git://github.com/eclipse/mraa.git;protocol=https;branch=master \
             file://0017-iot2050-add-GPIO-chardev-v2-and-revision-aware-pinmu.patch \
             file://0018-gpio-initialize-gpiod_handle-before-error-paths.patch \
             file://20-mraa-permissions.rules \
+            file://mraa-pinmux.service \
+            file://pinmux.conf \
+            file://sysfs-permissions \
             file://rules"
 
 CHANGELOG_V = "${PV}-${PR}"
@@ -56,8 +59,15 @@ do_prepare_build[cleandirs] += "${S}/debian"
 
 do_prepare_build() {
     deb_debianize
-    
-    cp ${WORKDIR}/20-mraa-permissions.rules ${S}/debian/20-mraa-permissions.rules
-    echo "debian/20-mraa-permissions.rules etc/udev/rules.d" > ${S}/debian/install
+
+    install -m 0644 ${WORKDIR}/20-mraa-permissions.rules ${WORKDIR}/mraa-pinmux.service \
+        ${WORKDIR}/pinmux.conf ${S}/debian/
+    install -m 0755 ${WORKDIR}/sysfs-permissions ${S}/debian/
+    cat > ${S}/debian/install <<EOF
+debian/20-mraa-permissions.rules etc/udev/rules.d
+debian/mraa-pinmux.service usr/lib/systemd/system
+debian/pinmux.conf usr/lib/mraa
+debian/sysfs-permissions usr/lib/mraa
+EOF
     echo "usr/share/java/mraa.jar usr/share/java/mraa-${PV}.jar" > ${S}/debian/mraa.links
 }
