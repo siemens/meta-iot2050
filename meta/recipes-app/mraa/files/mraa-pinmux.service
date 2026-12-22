@@ -1,0 +1,13 @@
+[Unit]
+Description=Set IOT2050 pinmux permissions for MRAA
+DefaultDependencies=no
+After=sys-kernel-debug.mount local-fs.target systemd-sysusers.service
+Before=sysinit.target
+ConditionPathIsMountPoint=/sys/kernel/debug
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemd-tmpfiles --create /usr/lib/mraa/pinmux.conf
+
+[Install]
+WantedBy=sys-kernel-debug.mount
