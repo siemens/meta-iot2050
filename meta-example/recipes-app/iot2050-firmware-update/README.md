@@ -16,7 +16,8 @@ This package must contain the following files:
 - **Firmware Binary**: The bootloader image to be flashed (e.g., `iot2050-pg2-image-boot.bin`).
 - **`update.conf.json`**: A JSON file that defines metadata and rules for the
   update, such as target board compatibility and version requirements.
-- **`u-boot-initial-env`**: A text file containing the default U-Boot
+- **`u-boot-initial-env`** (or the file named by a firmware entry's optional
+  `environment` field): A text file containing the default U-Boot
   environment variables.
 - **`firmware.bin.sig` (Optional)**: A signature file for the firmware binary,
   used for the secure update process.
@@ -62,7 +63,7 @@ stored for later replay.
 
 - **Reset U-Boot Environment (`-r`, `--reset`)**:
   Resets all U-Boot environment variables to the defaults specified in the
-  `u-boot-initial-env` file from the package.
+  initial environment file selected for the board.
 
 - **Force Update (`-f`, `--force`)**:
   Forces the installation of a raw firmware binary file, bypassing all safety

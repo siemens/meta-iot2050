@@ -874,9 +874,9 @@ class FirmwareUpdate():
                         self.firmwares[firmware_type] = \
                             EnvFirmware(env_path, env_binary)
                     else:
+                        name = self.tarball.get_file_name(firmware_type)
                         self.firmwares[firmware_type] = EnvFirmware(
-                            self.tarball.get_file_path(self.tarball.UBOOT_ENV_FILE),
-                            self.tarball.get_file(self.tarball.UBOOT_ENV_FILE)
+                            self.tarball.get_file_path(name), self.tarball.get_file(name)
                         )
                 elif firmware_type ==  self.tarball.FIRMWARE_TYPES[2]:
                     self.firmwares[firmware_type] = \
@@ -1110,10 +1110,8 @@ class FirmwareTarball(object):
         # Deserialize the json file to an object so that we can use dot operator
         # to access the fields.
         try:
-            self._jsonobj = json.load(
-                self.get_file(self.CONF_JSON),
-                object_hook=lambda d: Namespace(**d)
-            )
+            with self.get_file(self.CONF_JSON) as config:
+                self._jsonobj = json.load(config, object_hook=lambda d: Namespace(**d))
         except ValueError:
             raise UpgradeError("Decoding JSON has failed")
 
@@ -1214,6 +1212,8 @@ class FirmwareTarball(object):
             firmware for firmware in self._jsonobj.firmware
             if firmware.name == firmware_name
         )
+        if hasattr(selected, 'environment'):
+            self.get_file_name('env')
         return {
             "firmware_name": firmware_name,
             "target_version": getattr(selected, "version", None),
@@ -1247,7 +1247,16 @@ class FirmwareTarball(object):
     def compatible_firmware_names(self, firmware_type):
         """Return all package images compatible with the current device."""
         if self.FIRMWARE_TYPES[1] == firmware_type:
-            return [self.UBOOT_ENV_FILE]
+            image = self.get_file_name(self.FIRMWARE_TYPES[0])
+            selected = next((fw for fw in self._jsonobj.firmware if fw.name == image), None)
+            name = getattr(selected, 'environment', self.UBOOT_ENV_FILE)
+            if (not isinstance(name, str) or '\0' in name
+                    or name in ('', '.', '..', 'env_assemble_file')
+                    or name != os.path.basename(name)
+                    or self.get_file_path(name) not in self.extracted_files):
+                raise UpgradeError('Invalid or missing U-Boot environment',
+                                   ErrorCode.INVALID_FIRMWARE.value)
+            return [name]
         if self.FIRMWARE_TYPES[2] == firmware_type:
             return [self.CONF_JSON]
         candidates = []
@@ -1376,11 +1385,9 @@ class FirmwareTarball(object):
 
     def generate_env_firmware(self, env_list):
         """Generate the update env file based on env_list"""
-        uboot_default_env_file = os.path.join(
-            self.extract_path, self.UBOOT_ENV_FILE)
+        uboot_default_env_file = self.get_file_path(self.get_file_name('env'))
         uboot_env_assemble_file = os.path.join(
             self.extract_path, "env_assemble_file")
-        assert os.path.isfile(uboot_default_env_file)
         # assemble the env
         shutil.copy(uboot_default_env_file, uboot_env_assemble_file)
         self.__remove_duplicate_default_env(uboot_env_assemble_file, env_list)
