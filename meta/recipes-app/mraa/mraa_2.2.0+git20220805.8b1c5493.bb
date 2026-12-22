@@ -8,7 +8,7 @@
 # COPYING.MIT file in the top-level directory.
 #
 
-PR = "8"
+PR = "9"
 
 inherit dpkg
 
@@ -33,6 +33,7 @@ SRC_URI += "git://github.com/eclipse/mraa.git;protocol=https;branch=master \
             file://0016-gpio-add-GPIO-character-device-v2-support.patch \
             file://0017-iot2050-add-GPIO-chardev-v2-and-revision-aware-pinmu.patch \
             file://0018-gpio-initialize-gpiod_handle-before-error-paths.patch \
+            file://0019-pwm-Wait-for-sysfs-access-after-export.patch \
             file://20-mraa-permissions.rules \
             file://mraa-pinmux.service \
             file://pinmux.conf \
