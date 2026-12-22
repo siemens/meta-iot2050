@@ -9,7 +9,7 @@
 #
 DESCRIPTION = "Generate The Firmware Update Package"
 MAINTAINER = "Li Hua Qian <huaqian.li@siemens.com>"
-PR = "1"
+PR = "2"
 CHANGELOG_V = "${PV}-${PR}"
 
 inherit dpkg iot2050-demo-signing-warning
@@ -17,14 +17,15 @@ inherit dpkg iot2050-demo-signing-warning
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
 
-DEPENDS = "u-boot-iot2050"
+DEBIAN_BUILD_DEPENDS = "python3:native, openssl"
 DEPENDS:append:trust-center = " trust-center-credential trust-center-remote-signer"
 DEBIAN_BUILD_DEPENDS:append:trust-center = ", trust-center-credential, trust-center-remote-signer"
 SIGNING_METHOD:trust-center ?= "production"
 IOT2050_WARN_DEMO_SIGNING_KEYS = "${@ '1' if (d.getVar('SIGNING_METHOD') or '') != 'production' else '0'}"
 
 SRC_URI = " \
-    file://iot2050-generate-fwu-tarball.sh \
+    file://iot2050-generate-fwu-tarball.py \
+    file://sign-firmware.sh \
     file://update.conf.json.tmpl \
     file://custMpk.pem \
     file://debian"
@@ -32,8 +33,18 @@ SRC_URI:remove:trust-center = " file://custMpk.pem"
 
 S = "${WORKDIR}/${P}"
 
+# Downstream layers can replace this task and its dependencies together.
+# Stage only the files referenced by the firmware manifest in the source tree.
+do_prepare_firmware[depends] = "u-boot-iot2050:do_deploy"
+do_prepare_firmware[cleandirs] = "${S}/firmware"
+do_prepare_firmware() {
+    for file in iot2050-pg1-image-boot.bin iot2050-pg2-image-boot.bin u-boot-initial-env; do
+        install -m 0644 "${DEPLOY_DIR_IMAGE}/$file" "${S}/firmware/"
+    done
+}
+addtask prepare_firmware after do_patch before do_prepare_build
+
 do_prepare_build[cleandirs] += "${S}/debian"
-do_prepare_build[depends] = "u-boot-iot2050:do_deploy"
 do_prepare_build[prefuncs] += "iot2050_warn_demo_signing_keys"
 do_prepare_build() {
     deb_debianize
@@ -41,16 +52,9 @@ do_prepare_build() {
 
     install -m 0644 ${WORKDIR}/debian/${PN}.install ${S}/debian/${PN}.install
     install -m 0755 ${WORKDIR}/debian/rules ${S}/debian/rules
-    cp ${WORKDIR}/iot2050-generate-fwu-tarball.sh ${S}/
+    cp ${WORKDIR}/iot2050-generate-fwu-tarball.py ${S}/
+    cp ${WORKDIR}/sign-firmware.sh ${S}/
     cp ${WORKDIR}/update.conf.json.tmpl ${S}/
-    cp ${DEPLOY_DIR_IMAGE}/iot2050-pg1-image-boot.bin ${S}/
-    rm -f ${S}/iot2050-pg2-image-boot.bin.fwu
-    cp ${DEPLOY_DIR_IMAGE}/iot2050-pg2-image-boot.bin ${S}/iot2050-pg2-image-boot.bin.fwu
-    dd if=/dev/zero ibs=1 count=65536 | LC_ALL=C tr "\000" "\377" > ${S}/paddedFile.bin
-    dd if=${S}/paddedFile.bin of=${S}/iot2050-pg2-image-boot.bin.fwu \
-      seek=7077888 bs=1 conv=notrunc
-    rm -f ${S}/paddedFile.bin
-    cp ${DEPLOY_DIR_IMAGE}/u-boot-initial-env ${S}/
 
     if [ "${SIGNING_METHOD}" != "production" ]; then
         cp ${WORKDIR}/custMpk.pem ${S}/

@@ -8,7 +8,7 @@ export DH_VERBOSE=1
 
 override_dh_auto_build:
 ifeq ($(SIGNING_METHOD),production)
-	sh ./iot2050-generate-fwu-tarball.sh \
+	python3 ./iot2050-generate-fwu-tarball.py \
 		"$(CURDIR)" \
 		"$(ISAR_RELEASE_VERSION)" \
 		"/usr/share/trust-center-credential/worker.env" \
@@ -17,7 +17,7 @@ ifeq ($(SIGNING_METHOD),production)
 		"/usr/share/trust-center-remote-signer/sign-client/bin/signclient" \
 		""
 else
-	sh ./iot2050-generate-fwu-tarball.sh \
+	python3 ./iot2050-generate-fwu-tarball.py \
 		"$(CURDIR)" \
 		"$(ISAR_RELEASE_VERSION)" \
 		"" \
