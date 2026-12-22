@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baocheng Su <baocheng.su@siemens.com>
+Date: Tue, 22 Dec 2026 13:49:03 +0800
+Subject: [PATCH] pwm: Wait for sysfs access after export
+
+The kernel notifies userspace when it creates a PWM channel. A
+non-root caller can reach the first period write before udev grants
+access, leaving a partially initialized context.
+
+Check the three attributes used by MRAA before configuring a newly
+exported channel. Retry EACCES for up to one second. On failure,
+release the channel and return NULL. Leave pre-exported channels alone.
+
+Signed-off-by: Baocheng Su <baocheng.su@siemens.com>
+---
+ src/pwm/pwm.c | 33 ++++++++++++++++++++++++++++++++-
+ 1 file changed, 32 insertions(+), 1 deletion(-)
+
+diff --git a/src/pwm/pwm.c b/src/pwm/pwm.c
+index cdf57f302886..3b09e7e4f49c 100644
+--- a/src/pwm/pwm.c
++++ b/src/pwm/pwm.c
+@@ -267,6 +267,32 @@ mraa_pwm_init(int pin)
+ #endif
+ }
+
++/* The kernel creates the attributes synchronously, but udev grants access
++ * asynchronously. Only retry permission errors, for up to one second. */
++static int
++mraa_pwm_wait_for_access(const char* directory)
++{
++    int fd = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++    if (fd < 0)
++        return -1;
++
++    for (int retries = 100; ; retries--) {
++        if (faccessat(fd, "period", R_OK | W_OK, AT_EACCESS) == 0 &&
++            faccessat(fd, "duty_cycle", R_OK | W_OK, AT_EACCESS) == 0 &&
++            faccessat(fd, "enable", R_OK | W_OK, AT_EACCESS) == 0) {
++            close(fd);
++            return 0;
++        }
++        if (errno != EACCES || retries == 0) {
++            int err = errno;
++            close(fd);
++            errno = err;
++            return -1;
++        }
++        usleep(10000);
++    }
++}
++
+ mraa_pwm_context
+ mraa_pwm_init_raw(int chipin, int pin)
+ {
+@@ -309,9 +335,14 @@ mraa_pwm_init_raw(int chipin, int pin)
+             free(dev);
+             return NULL;
+         }
++        close(export_f);
+         dev->owner = 1;
++        if (mraa_pwm_wait_for_access(directory) < 0) {
++            syslog(LOG_ERR, "pwm_init: cannot access %s: %s", directory, strerror(errno));
++            mraa_pwm_close(dev);
++            return NULL;
++        }
+         mraa_pwm_period_us(dev, plat->pwm_default_period);
+-        close(export_f);
+     }
+
+     mraa_pwm_setup_duty_fp(dev);
