@@ -18,8 +18,8 @@ format is needed.
 The <firmware-update-package>.tar.xz should contain:
   - firmware.bin: The firmware to update, could be more than one.
   - update.conf.json: The update criteria.
-  - u-boot-initial-env: Builtin environment
-  - firmware.bin.sig: (Optional)The signature file for the firmware.bin
+  - u-boot-initial-env or the environment named by the selected firmware entry
+  - firmware.bin.sig: Required by default except on PG1 and PG2 Basic
 
 Example of update.conf.json:
 {
@@ -634,6 +634,9 @@ class FlashWriteProtectGuard():
 
 class BootloaderFirmware(Firmware):
     """The Bootloader Firmware class represents uboot flash operations"""
+    # Fixed OSPI region used for update, readback and rollback.
+    IMAGE_SIZE = 0x8C0000
+
     def __init__(self, firmware):
         super().__init__(firmware)
         self.mtd_device = MtdDevice()
@@ -682,7 +685,7 @@ class BootloaderFirmware(Firmware):
 
             mtd_num += 1
 
-    def read(self, firmware_len=0x8c0000):
+    def read(self, firmware_len=IMAGE_SIZE):
         mtd_in_memory = b''
         mtd_num = 0
         while True:
@@ -749,11 +752,13 @@ class EnvFirmware(Firmware):
                 try:
                     mtd_dev_path, mtd_size, mtd_erasesize, mtd_name = \
                         self.mtd_device.get_mtd_info(mtd_num)
-                    subprocess.run('mkenvimage -s {} -r -o {} {}'.format(
-                                   mtd_size,
-                                   env_default_binary.name,
-                                   self.firmware_path),
-                                   check=True, shell=True)
+                    subprocess.run(
+                        [
+                            'mkenvimage', '-s', str(mtd_size), '-r',
+                            '-o', env_default_binary.name, self.firmware_path,
+                        ],
+                        check=True,
+                    )
                     with open(env_default_binary.name, "rb") as env_binary:
                         firmware_content = env_binary.read()
                     firmware_size = len(firmware_content)
@@ -874,9 +879,9 @@ class FirmwareUpdate():
                         self.firmwares[firmware_type] = \
                             EnvFirmware(env_path, env_binary)
                     else:
+                        name = self.tarball.get_file_name(firmware_type)
                         self.firmwares[firmware_type] = EnvFirmware(
-                            self.tarball.get_file_path(self.tarball.UBOOT_ENV_FILE),
-                            self.tarball.get_file(self.tarball.UBOOT_ENV_FILE)
+                            self.tarball.get_file_path(name), self.tarball.get_file(name)
                         )
                 elif firmware_type ==  self.tarball.FIRMWARE_TYPES[2]:
                     self.firmwares[firmware_type] = \
@@ -917,8 +922,6 @@ class FirmwareUpdate():
                 tmpl_json = json.load(template_file)
             for firmware_type in self.firmwares:
                 md5_digest = []
-                fw_name = self.tarball.get_file_name(firmware_type)
-
                 if self.tarball.FIRMWARE_TYPES[0] == firmware_type:
                     i = 0
                     while i < 2:
@@ -927,10 +930,13 @@ class FirmwareUpdate():
                         i += 1
                     fw_name = tmpl_json['firmware'][0]['name']
                 elif self.tarball.FIRMWARE_TYPES[1] == firmware_type:
+                    # Keep the backup layout independent of per-image names.
+                    fw_name = self.tarball.UBOOT_ENV_FILE
                     file = self.firmwares[firmware_type].firmware
                     file.seek(0)
                     file_content = file.read()
                 elif self.tarball.FIRMWARE_TYPES[2] == firmware_type:
+                    fw_name = self.tarball.CONF_JSON
                     with open("/sys/firmware/devicetree/base/model", "r") as model_f:
                         target_board = model_f.read().replace("\u0000", "")
                     tmpl_json['firmware'][0]['target_boards'] = target_board
@@ -998,22 +1004,19 @@ class FirmwareUpdate():
                 )
                 print("Verifying firmware signatures...")
                 # The primary firmware (uboot) is the one to be signed
-                firmware_name_to_verify = self.tarball.get_file_name(self.tarball.FIRMWARE_TYPES[0])
-                if firmware_name_to_verify:
-                    self.tarball.verify_firmware_signature(firmware_name_to_verify)
-                    self.interactor.report(
-                        "signature-verified",
-                        f"Signature for {firmware_name_to_verify} verified successfully.",
-                    )
-                    print(f"Signature for {firmware_name_to_verify} verified successfully.")
-                else:
+                name = self.tarball.get_file_name(self.tarball.FIRMWARE_TYPES[0])
+                if not name:
                     raise UpgradeError("Could not determine primary firmware name for signature verification.",
                                        ErrorCode.INVALID_FIRMWARE.value)
-                self.interactor.report(
-                    "signature-verified",
-                    "Firmware signature verification complete. Proceeding with update.",
-                )
-                print("Firmware signature verification complete. Proceeding with update.")
+                if self.tarball.verify_firmware_signature(name):
+                    self.interactor.report(
+                        "signature-verified", f"Signature for {name} verified successfully."
+                    )
+                else:
+                    self.interactor.report(
+                        "signature-skipped",
+                        f"No signature for {name}. This board allows unsigned firmware."
+                    )
 
             updatable_types = [
                 fw_type for fw_type in self.firmwares
@@ -1061,6 +1064,15 @@ class FirmwareTarball(object):
     FIRMWARE_SIG_EXT = '.sig'
     PUBLIC_KEY_PATH = '/usr/share/iot2050/fwu/public.key'
     SECURITY_ENV_MIN_VERSION = 'V01.07.01'
+    MEMBER_NAME_RE = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.+-]*')
+    # Boards without secure boot hardware support may use unsigned firmware images.
+    UNSIGNED_ALLOWED_BOARDS = frozenset({
+        'SIMATIC IOT2050-BASIC',
+        'SIMATIC IOT2050 Basic',
+        'SIMATIC IOT2050-ADVANCED',
+        'SIMATIC IOT2050 Advanced',
+        'SIMATIC IOT2050 Basic PG2',
+    })
 
     # "env" must be after "uboot" because uboot update will overwrite env
     # partition
@@ -1110,10 +1122,8 @@ class FirmwareTarball(object):
         # Deserialize the json file to an object so that we can use dot operator
         # to access the fields.
         try:
-            self._jsonobj = json.load(
-                self.get_file(self.CONF_JSON),
-                object_hook=lambda d: Namespace(**d)
-            )
+            with self.get_file(self.CONF_JSON) as config:
+                self._jsonobj = json.load(config, object_hook=lambda d: Namespace(**d))
         except ValueError:
             raise UpgradeError("Decoding JSON has failed")
 
@@ -1197,23 +1207,76 @@ class FirmwareTarball(object):
 
         return False
 
+    def _extracted_file_path(self, name):
+        """Return the path of an extracted flat archive member, or None."""
+        if (not isinstance(name, str) or '\0' in name
+                or name in ('', '.', '..')
+                or name != os.path.basename(name)):
+            return None
+        path = self.get_file_path(name)
+        if path not in self.extracted_files or not os.path.isfile(path):
+            return None
+        return path
+
+    def _compatible_firmware_entries(self, firmware_type):
+        """Return all manifest entries compatible with the current device."""
+        candidates = []
+        global_target_os = getattr(self._jsonobj, "target_os", [])
+        for firmware in self._jsonobj.firmware:
+            target_boards = getattr(firmware, "target_boards", [])
+            if self._board_info.board_name not in target_boards:
+                continue
+            # Be forward compatible, the previous uboot firmware tarballs
+            # do not have a type node.
+            if not hasattr(firmware, "type"):
+                firmware.type = self.FIRMWARE_TYPES[0]
+            if firmware.type != firmware_type:
+                continue
+            # A firmware entry may override the package-wide OS constraint.
+            target_os = getattr(firmware, "target_os", global_target_os)
+            if not target_os or self.__check_os(
+                    target_os, self._board_info.os_info):
+                candidates.append(firmware)
+        return candidates
+
+    def _selected_firmware_entry(self):
+        """Return the uniquely compatible primary firmware entry, or None."""
+        candidates = self._compatible_firmware_entries(self.FIRMWARE_TYPES[0])
+        if not candidates:
+            return None
+        if len(candidates) == 1:
+            return candidates[0]
+        names = [str(getattr(firmware, "name", "")) for firmware in candidates]
+        raise UpgradeError(
+            "Firmware package contains multiple compatible images for board "
+            f"'{self._board_info.board_name}': {', '.join(names)}. "
+            "Provide an unambiguous firmware package.",
+            ErrorCode.INVALID_FIRMWARE.value,
+        )
+
     def inspect(self):
         """Return compatible package images without touching the flash."""
-        firmware_name = self.get_file_name(self.FIRMWARE_TYPES[0])
+        selected = self._selected_firmware_entry()
+        firmware_name = getattr(selected, "name", None) if selected is not None else ""
         if not firmware_name:
             raise UpgradeError(
                 self.compatibility_error(),
                 ErrorCode.INVALID_FIRMWARE.value,
             )
-        if not os.path.isfile(self.get_file_path(firmware_name)):
+        image_path = self._extracted_file_path(firmware_name)
+        if image_path is None:
             raise UpgradeError(
                 f"Firmware image '{firmware_name}' is missing from the package",
                 ErrorCode.INVALID_FIRMWARE.value,
             )
-        selected = next(
-            firmware for firmware in self._jsonobj.firmware
-            if firmware.name == firmware_name
-        )
+        size = os.path.getsize(image_path)
+        if size != BootloaderFirmware.IMAGE_SIZE:
+            raise UpgradeError(
+                f"Unexpected size for {firmware_name}: {size} bytes, "
+                f"expected {BootloaderFirmware.IMAGE_SIZE}",
+                ErrorCode.INVALID_FIRMWARE.value,
+            )
+        self.get_file_name('env')
         return {
             "firmware_name": firmware_name,
             "target_version": getattr(selected, "version", None),
@@ -1247,47 +1310,47 @@ class FirmwareTarball(object):
     def compatible_firmware_names(self, firmware_type):
         """Return all package images compatible with the current device."""
         if self.FIRMWARE_TYPES[1] == firmware_type:
-            return [self.UBOOT_ENV_FILE]
+            selected = self._selected_firmware_entry()
+            if selected is None:
+                raise UpgradeError(
+                    self.compatibility_error(),
+                    ErrorCode.INVALID_FIRMWARE.value,
+                )
+            image = getattr(selected, 'name', None)
+            name = getattr(selected, 'environment', self.UBOOT_ENV_FILE)
+            reserved = {'env_assemble_file', self.CONF_JSON}
+            if isinstance(image, str):
+                reserved.update((image, image + self.FIRMWARE_SIG_EXT))
+            path = self._extracted_file_path(name)
+            if (path is None
+                    or name in reserved
+                    or not self.MEMBER_NAME_RE.fullmatch(name)
+                    or not os.path.getsize(path)):
+                raise UpgradeError('Invalid or missing U-Boot environment',
+                                   ErrorCode.INVALID_FIRMWARE.value)
+            return [name]
         if self.FIRMWARE_TYPES[2] == firmware_type:
             return [self.CONF_JSON]
-        candidates = []
-        global_target_os = getattr(self._jsonobj, "target_os", [])
-        for firmware in self._jsonobj.firmware:
-            target_boards = getattr(firmware, "target_boards", [])
-            if self._board_info.board_name not in target_boards:
-                continue
-            # Be forward compatible, the previous uboot firmware tarballs
-            # do not have a type node.
-            if not hasattr(firmware, "type"):
-                firmware.type = self.FIRMWARE_TYPES[0]
-            if firmware.type != firmware_type:
-                continue
-            # A firmware entry may override the package-wide OS constraint.
-            target_os = getattr(firmware, "target_os", global_target_os)
-            if not target_os or self.__check_os(
-                    target_os, self._board_info.os_info):
-                candidates.append(firmware.name)
-        return candidates
+        return [
+            firmware.name
+            for firmware in self._compatible_firmware_entries(firmware_type)
+        ]
 
     def get_file_name(self, firmware_type):
         """Return the uniquely compatible package image name."""
         if firmware_type != self.FIRMWARE_TYPES[0]:
             return self.compatible_firmware_names(firmware_type)[0]
-        candidates = self.compatible_firmware_names(firmware_type)
-        if not candidates:
-            return ""
-        if len(candidates) == 1:
-            return candidates[0]
-        raise UpgradeError(
-            "Firmware package contains multiple compatible images for board "
-            f"'{self._board_info.board_name}': {', '.join(candidates)}. "
-            "Provide an unambiguous firmware package.",
-            ErrorCode.INVALID_FIRMWARE.value,
-        )
+        selected = self._selected_firmware_entry()
+        return selected.name if selected is not None else ""
 
     def get_file(self, name):
         """Get the file object of specified name"""
-        file = os.path.join(self.extract_path, name)
+        file = self._extracted_file_path(name)
+        if file is None:
+            raise UpgradeError(
+                f"Firmware package file is unavailable: {name}",
+                ErrorCode.INVALID_FIRMWARE.value,
+            )
         try:
             return open(file, 'rb')
         except OSError as error:
@@ -1376,11 +1439,9 @@ class FirmwareTarball(object):
 
     def generate_env_firmware(self, env_list):
         """Generate the update env file based on env_list"""
-        uboot_default_env_file = os.path.join(
-            self.extract_path, self.UBOOT_ENV_FILE)
+        uboot_default_env_file = self.get_file_path(self.get_file_name('env'))
         uboot_env_assemble_file = os.path.join(
             self.extract_path, "env_assemble_file")
-        assert os.path.isfile(uboot_default_env_file)
         # assemble the env
         shutil.copy(uboot_default_env_file, uboot_env_assemble_file)
         self.__remove_duplicate_default_env(uboot_env_assemble_file, env_list)
@@ -1392,21 +1453,28 @@ class FirmwareTarball(object):
 
         return uboot_env_assemble_file, open(uboot_env_assemble_file, 'rb')
 
-    def verify_firmware_signature(self, firmware_name):
+    def verify_firmware_signature(self, firmware_name) -> bool:
         """
-        Verifies the digital signature of a firmware file.
+        Return True for a verified signature, False if verification was skipped.
+        Raise UpgradeError for a missing required signature or a failed check.
         Expects a signature file with the same name as the firmware
         but with a .sig extension in the tarball.
         The public key is expected at PUBLIC_KEY_PATH.
         """
-        firmware_path = self.get_file_path(firmware_name)
-        signature_path = firmware_path + self.FIRMWARE_SIG_EXT
-
-        if not os.path.exists(firmware_path):
-            raise UpgradeError(f"Firmware file not found: {firmware_path}",
+        firmware_path = self._extracted_file_path(firmware_name)
+        if firmware_path is None:
+            raise UpgradeError(f"Firmware file not found: {firmware_name}",
                                ErrorCode.INVALID_FIRMWARE.value)
+        signature_path = firmware_path + self.FIRMWARE_SIG_EXT
         if not os.path.exists(signature_path):
-            # When verification is requested, the signature file is mandatory.
+            if self._board_info.board_name in self.UNSIGNED_ALLOWED_BOARDS:
+                print(
+                    f"Signature file not found for {firmware_name}; "
+                    f"unsigned firmware is allowed on '{self._board_info.board_name}'."
+                )
+                return False
+            # When verification is requested, the signature file is mandatory
+            # on secure-boot-capable boards.
             if self.verify_package:
                 raise UpgradeError(f"Signature file not found {signature_path}. Signature verification is enabled, but the .sig file is missing.",
                                    ErrorCode.MISSING_SIGNATURE.value)
@@ -1415,7 +1483,7 @@ class FirmwareTarball(object):
                 # is disabled, as this method is only called when it is enabled.
                 # However, as a safeguard:
                 print(f"Warning: Signature file not found for {firmware_name}. Skipping signature verification.")
-                return
+                return False
 
         if not os.path.exists(self.PUBLIC_KEY_PATH):
             raise UpgradeError(f"Public key not found at {self.PUBLIC_KEY_PATH}. Cannot verify signature.",
@@ -1433,6 +1501,7 @@ class FirmwareTarball(object):
 
             pubkey.verify(sig, message, padding.PKCS1v15(), hashes.SHA512())
             print(f"Signature for {firmware_name} is GOOD.")
+            return True
         except InvalidSignature:
             raise UpgradeError(f"BAD SIGNATURE for {firmware_name}. Firmware is malicious or corrupted. Aborting update.",
                                ErrorCode.BAD_SIGNATURE.value)
@@ -1508,7 +1577,7 @@ def update_firmware(firmware_path, backup_dir=None,
                            preserve_list=None, reset=False, progress=None,
                            public_key_path=None, backup=True,
                            verify_package=True):
-    """Perform a signed update without prompts or reboot.
+    """Perform a package update without prompts or reboot.
 
     The rollback backup is created once; only the flash step is retried on
     transient write failures. Verification, signature and compatibility

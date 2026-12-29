@@ -9,7 +9,7 @@
 # COPYING.MIT file in the top-level directory.
 #
 
-PR = "1"
+PR = "2"
 CHANGELOG_V = "${PV}-${PR}"
 
 DESCRIPTION = "OSPI Firmware Update Scripts"

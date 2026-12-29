@@ -1,9 +1,9 @@
 {
     "firmware": [
         {
-            "description": "IOT2050 PG1 Bootloader Release V01.01.01",
+            "description": "IOT2050 PG1 Bootloader Release @VERSION@",
             "name": "iot2050-pg1-image-boot.bin",
-            "version": "V01.01.01",
+            "version": "@VERSION@",
             "type": "uboot",
             "target_boards": [
                 "SIMATIC IOT2050-BASIC",
@@ -13,9 +13,10 @@
             ]
         },
         {
-            "description": "IOT2050 PG2 Bootloader Release V01.01.01",
+            "description": "IOT2050 PG2 Bootloader Release @VERSION@",
+            "clear_otp_block": true,
             "name": "iot2050-pg2-image-boot.bin",
-            "version": "V01.01.01",
+            "version": "@VERSION@",
             "type": "uboot",
             "target_boards": [
                 "SIMATIC IOT2050 Basic PG2",
