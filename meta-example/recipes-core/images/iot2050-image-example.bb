@@ -51,7 +51,6 @@ IMAGE_INSTALL += " \
     iot2050-cockpit-device-admin \
     iot2050-nm-settings \
     change-root-homedir \
-    iot2050-firmware-update \
     ${@ 'firmware-update-package' if d.getVar('QEMU_IMAGE') != '1' else '' } \
     mraa \
     python3-snap7 \
