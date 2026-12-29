@@ -177,6 +177,27 @@ class FirmwareTest(unittest.TestCase):
         with self.assertRaises(service.UpgradeError):
             package.inspect()
 
+    def test_preserve_multiple_env_variables(self):
+        self.pg1['environment'] = 'custom.env'
+        defaults = 'boot_targets=usb0\nwatchdog_timeout_ms=10\nbootdelay=4\n'
+        (self.inputs / 'custom.env').write_text(defaults)
+        self.generate()
+        package = self.select('SIMATIC IOT2050 Basic')
+        preserved = ['boot_targets=mmc0', 'watchdog_timeout_ms=99']
+        for entries in (preserved, preserved[::-1]):
+            with self.subTest(entries=entries):
+                merged = Path(package.generate_env_firmware(entries))
+                self.assertEqual(merged.read_text().splitlines(), ['bootdelay=4', *entries])
+        self.assertEqual(Path(package.get_file_path('custom.env')).read_text(), defaults)
+
+    def test_preserve_env_duplicates_and_missing_final_newline(self):
+        (self.inputs / 'u-boot-initial-env').write_text(
+            'mode=old\n# keep\nmode=other\nmode_extra=unchanged')
+        self.generate()
+        package = self.select('SIMATIC IOT2050 Basic')
+        merged = Path(package.generate_env_firmware(['mode=new', 'args=a=b', 'mode=new']))
+        self.assertEqual(merged.read_text(), '# keep\nmode_extra=unchanged\nmode=new\nargs=a=b\n')
+
     def test_invalid_inputs(self):
         for change in (dict(name='../image'), dict(name='missing.bin'),
                        dict(target_boards=self.pg1['target_boards']),

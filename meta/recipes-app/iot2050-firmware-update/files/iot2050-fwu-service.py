@@ -1397,38 +1397,25 @@ class FirmwareTarball(object):
         except UpgradeError as e:
             raise UpgradeError(e.err, e.code) from e
 
-    def __remove_line_by_index(self, file, index):
-        with open(file, 'r+') as fp:
-            lines = fp.readlines()
-            fp.seek(0)
-            fp.truncate()
-            for number, line in enumerate(lines):
-                if number != index:
-                    fp.write(line)
-
-    def __remove_duplicate_default_env(self, uboot_env_file, env_list):
-        with open(uboot_env_file, 'r', encoding='utf-8') as f:
-            default_env_list = [i.split('=')[0] for i in f.readlines()]
-        for value in env_list:
-            if value.split('=')[0] in default_env_list:
-                value_index = default_env_list.index(value.split('=')[0])
-                self.__remove_line_by_index(uboot_env_file, value_index)
-
     def generate_env_firmware(self, env_list):
-        """Generate the update env file based on env_list"""
-        uboot_default_env_file = self.get_file_path(self.get_file_name('env'))
-        uboot_env_assemble_file = os.path.join(
-            self.extract_path, "env_assemble_file")
-        # assemble the env
-        shutil.copy(uboot_default_env_file, uboot_env_assemble_file)
-        self.__remove_duplicate_default_env(uboot_env_assemble_file, env_list)
+        """Replace all matching defaults with one preserved entry per name."""
+        defaults = self.get_file_path(self.get_file_name('env'))
+        if not env_list:
+            return defaults
 
-        with open(uboot_env_assemble_file, encoding="utf-8", mode="a") as file:
-            for value in env_list:
-                file.write(value)
-                file.write("\n")
-
-        return uboot_env_assemble_file
+        preserved = {entry.partition('=')[0]: entry for entry in env_list}
+        assembled = self.get_file_path('env_assemble_file')
+        with (open(defaults, encoding='utf-8', newline='') as source,
+              open(assembled, 'w', encoding='utf-8') as output):
+            for line in source:
+                if line.partition('=')[0] in preserved:
+                    continue
+                output.write(line)
+                if not line.endswith('\n'):
+                    output.write('\n')
+            for entry in preserved.values():
+                output.write(entry + '\n')
+        return assembled
 
     def verify_firmware_signature(self, firmware_name) -> bool:
         """
