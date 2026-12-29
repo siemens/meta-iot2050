@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: MIT
+syntax = "proto3";
+
+package iot2050.firmware.v2;
+
+service Firmware {
+  rpc GetCapabilities(Empty) returns (Capabilities);
+  rpc Inspect(InspectRequest) returns (Inspection);
+  // Each accepted stream begins with RUNNING and ends with one final status.
+  // Disconnecting only stops progress delivery. Query by ID to recover.
+  rpc Update(UpdateRequest) returns (stream OperationStatus);
+  rpc Rollback(RollbackRequest) returns (stream OperationStatus);
+  rpc GetStatus(StatusRequest) returns (OperationStatus);
+  rpc ListOperations(Empty) returns (History);
+}
+
+message Empty {}
+
+enum Target {
+  TARGET_UNSPECIFIED = 0;
+  SYSTEM = 1;
+  EIO_CONTROLLER = 2;
+  EIO_MODULE = 3;
+}
+
+message Capabilities {
+  repeated Target targets = 1;
+  string default_package = 2;
+}
+
+enum Component {
+  COMPONENT_DEFAULT = 0;
+  CHIP_A = 1;
+  CHIP_B = 2;
+}
+
+message FirmwareImage {
+  Component component = 1;
+  // Absolute local path. The service copies the file before acknowledging it.
+  string path = 2;
+}
+
+message InspectRequest {
+  Target target = 1;
+  repeated FirmwareImage images = 2;
+  uint32 slot = 3; // Zero scans all slots.
+  bool rollback = 4;
+}
+
+message Slot {
+  uint32 slot = 1;
+  string mlfb = 2;
+  string status = 3;
+  bool available = 4;
+}
+
+message Inspection {
+  Target target = 1;
+  string firmware_name = 2;
+  string target_version = 3;
+  string target_board = 4;
+  bool rollback_available = 5;
+  repeated Slot slots = 6;
+  string current_version = 7;
+  string bundled_version = 8;
+  string actual_sha256 = 9;
+  bool integrity = 10;
+  bool update_needed = 11;
+  string status = 12;
+  int32 status_code = 13;
+  string message = 14;
+}
+
+message SystemOptions {
+  bool force = 1;
+  bool reset = 2;
+  repeated string preserve_list = 3;
+  bool no_backup = 4;
+  string backup_dir = 5;
+  bool no_verify = 6;
+}
+
+message UpdateRequest {
+  // Client-generated UUID. Reuse never starts a second write.
+  string operation_id = 1;
+  Target target = 2;
+  // Empty selects the bundled image for system and controller updates.
+  repeated FirmwareImage images = 3;
+  uint32 slot = 4;
+  SystemOptions system_options = 5;
+}
+
+message RollbackRequest {
+  string operation_id = 1;
+  string backup_dir = 2;
+}
+
+message StatusRequest {
+  string operation_id = 1; // Empty selects the latest operation.
+}
+
+enum OperationState {
+  STATE_UNSPECIFIED = 0;
+  RUNNING = 1;
+  SUCCEEDED = 2;
+  FAILED = 3;
+  INTERRUPTED = 4;
+}
+
+message ComponentResult {
+  Component component = 1;
+  // STATE_UNSPECIFIED means the requested chip was not attempted.
+  OperationState state = 2;
+  string message = 3;
+}
+
+message OperationStatus {
+  string operation_id = 1;
+  Target target = 2;
+  OperationState state = 3;
+  string stage = 4;
+  string code = 5;
+  string message = 6;
+  uint32 slot = 7;
+  bool reboot_required = 8;
+  repeated ComponentResult components = 9;
+  int64 started_at = 10; // Unix seconds.
+  int64 finished_at = 11;
+  bool rollback = 12;
+}
+
+message History {
+  repeated OperationStatus operations = 1; // Newest first.
+}
