@@ -60,7 +60,7 @@ SRC_URI += " \
 
 DEBIAN_DEPENDS = "python3, python3-grpcio, python3-dotenv, python3-jsonschema, \
 python3-yaml, python3-bitstruct, python3-psutil, iot2050-eio-common, iot2050-eiofsd, \
-iot2050-firmware-update (>= 2.0.0-2)"
+iot2050-firmware-update (>= 2.0.0)"
 
 
 do_install() {
