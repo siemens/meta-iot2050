@@ -6,6 +6,7 @@
 Description=IOT2050 Extended IO FUSE filesystem daemon
 # Only run on IOT2050-SM variant
 ConditionFirmware=device-tree-compatible(siemens,iot2050-advanced-sm)
+ConditionFileIsExecutable=/usr/bin/iot2050-eiofsd
 Requires=local-fs.target
 After=local-fs.target
 
