@@ -19,8 +19,26 @@ The recipe expects the following files with these exact names:
 Expected `worker.env` content
 -----------------------------
 
-The `worker.env` file should use standard shell-style `NAME=VALUE` entries.
-See `worker.env.example` for the expected format.
+Use one UTF-8 `NAME=VALUE` assignment per line, as shown in
+[`worker.env.example`](worker.env.example). The remote signer sources this
+file in Bash. The firmware update package generator reads it as data using
+the following subset of shell syntax:
+
+- An optional `export ` prefix is accepted. Keep `=` next to the name and value.
+- Put comments on separate lines starting with `#`. A trailing ` # comment`
+  becomes part of an unquoted value and can cause a quoted value to fail parsing.
+- Unquoted values are literal after trimming surrounding whitespace. Backslashes
+  are preserved, and additional `=` and `#` characters belong to the value.
+- If quoting a value, enclose it fully in single or double quotes. The generator uses
+  Python's `shlex.split` for quoted values and expects one token. Prefer single
+  quotes for literal `$` or backslashes, since double-quote escaping can differ
+  between `shlex` and Bash.
+- Use literal values on a single line. The generator does not expand variables,
+  run commands or join continued lines.
+
+For compatibility with `runsignclient.sh`, avoid whitespace and shell glob
+characters (`*`, `?`, `[`) in values. That helper passes the variables to
+the signing client without quoting them.
 
 The currently used variables are:
 

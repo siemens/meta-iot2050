@@ -14,12 +14,18 @@ The tool uses a `.tar.xz` compressed tarball as the standard update package.
 This package must contain the following files:
 
 - **Firmware Binary**: The bootloader image to be flashed (e.g., `iot2050-pg2-image-boot.bin`).
+  Each image must be exactly `0x8c0000` bytes to match the OSPI readback region.
 - **`update.conf.json`**: A JSON file that defines metadata and rules for the
   update, such as target board compatibility and version requirements.
-- **`u-boot-initial-env`**: A text file containing the default U-Boot
+- **`u-boot-initial-env`** (or the file named by a firmware entry's optional
+  `environment` field): A text file containing the default U-Boot
   environment variables.
-- **`firmware.bin.sig` (Optional)**: A signature file for the firmware binary,
-  used for the secure update process.
+- **`<firmware-name>.sig`**: A detached signature for the firmware binary.
+  See [On-Device Verification](#on-device-verification) for board requirements.
+
+Install `iot2050-firmware-update` 1.2.0-2 or later before using per-image
+environments or unsigned PG1 and PG2 Basic packages. Earlier versions can
+ignore `environment` and require a signature on these boards.
 
 ## Usage
 
@@ -62,7 +68,7 @@ stored for later replay.
 
 - **Reset U-Boot Environment (`-r`, `--reset`)**:
   Resets all U-Boot environment variables to the defaults specified in the
-  `u-boot-initial-env` file from the package.
+  initial environment file selected for the board.
 
 - **Force Update (`-f`, `--force`)**:
   Forces the installation of a raw firmware binary file, bypassing all safety
@@ -173,13 +179,27 @@ example uses `openssl`.
     openssl pkeyutl -sign -inkey private.key -pkeyopt digest:sha512 -in firmware.bin.hash -out firmware.bin.sig
     ```
 
-The resulting `firmware.bin.sig` file must be added to the firmware update
-package alongside the `firmware.bin` file.
+Add the resulting `firmware.bin.sig` alongside `firmware.bin` in the update
+package.
 
 ### On-Device Verification
 
 Package verification is enabled by default. The `--no-verify` option explicitly
 disables it for a trusted local package.
+
+With verification enabled, the updater checks the selected image as follows:
+
+| Device | Missing `.sig` | Valid `.sig` | Invalid `.sig` or missing key with `.sig` present |
+| --- | --- | --- | --- |
+| PG1 Basic and Advanced | Allow, report verification skipped | Verify and proceed | Reject |
+| PG2 Basic | Allow, report verification skipped | Verify and proceed | Reject |
+| PG2 Advanced (including Rev, M.2 and SM) and all other devices | Reject | Verify and proceed | Reject |
+
+The default PG2 image covers both Basic and Advanced devices and ships with
+a signature. When an unsigned image is accepted, the updater cannot confirm
+its origin. Use only packages from a trusted source. These rules concern the
+detached update signature. SPL verifies the U-Boot FIT separately in Secure
+Boot builds.
 
 #### Prerequisites
 
@@ -199,15 +219,14 @@ To run an update with signature verification, omit `--no-verify`:
 iot2050-firmware-update <firmware-package>.tar.xz
 ```
 
-The tool will perform these steps:
+When the selected image has a signature, the tool will perform these steps:
 1.  Extract the firmware binary and its `.sig` file from the package.
 2.  Load the public key from `/usr/share/iot2050/fwu/public.key`.
 3.  Use the public key to verify that the signature in the `.sig` file matches
     the calculated hash.
 
-If the signature is valid, the update proceeds. If it is invalid, or if the
-public key or signature file is missing, the tool will abort with an error,
-preventing a potentially malicious or corrupt firmware from being installed.
+If the signature is invalid or the public key is unavailable, the tool aborts
+before flashing.
 
 ## Terminology
 

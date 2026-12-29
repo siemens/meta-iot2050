@@ -1,0 +1,442 @@
+# SPDX-License-Identifier: MIT
+"""Exercise the generator and updater together without accessing flash."""
+
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import shutil
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+
+HERE = Path(__file__).resolve().parent
+FILES = HERE / 'files'
+COMMON = HERE.parents[2] / 'meta/recipes-app/iot2050-firmware-common/files'
+
+
+def load(path):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+generator = load(FILES / 'iot2050-generate-fwu-tarball.py')
+with patch.object(sys, 'path', [str(COMMON), *sys.path]):
+    service = load(HERE.parents[1] / 'recipes-app/iot2050-firmware-update/files/iot2050-fwu-service.py')
+
+
+class FirmwareTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.inputs = self.root / 'firmware'
+        self.inputs.mkdir()
+        self.template = self.root / 'update.conf.json.tmpl'
+        self.manifest = json.loads((FILES / self.template.name).read_text())
+        self.pg1, self.pg2 = self.manifest['firmware']
+        for entry in self.manifest['firmware']:
+            with (self.inputs / entry['name']).open('wb') as output:
+                output.truncate(0x8c0000)
+        (self.inputs / 'u-boot-initial-env').write_text('model=standard\n')
+
+    def generate(self):
+        self.template.write_text(json.dumps(self.manifest))
+        generator.generate(self.root, 'V02.00.19', '', '', '', 'dummy', FILES / 'custMpk.pem')
+
+    def demo_public_key(self):
+        # Use the same certificate as the updater's Debian recipe.
+        cert = x509.load_pem_x509_certificate(Path(service.__file__).with_name('custMpk.crt').read_bytes())
+        pub = self.root / 'public.key'
+        pub.write_bytes(cert.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+        return pub
+
+    def select(self, board):
+        archive = next(self.root.glob('*.tar.xz')).open('rb')
+        self.addCleanup(archive.close)
+        with patch.object(service, 'BoardInfo') as info:
+            info.return_value.board_name = board
+            info.return_value.os_info = {'BUILD_ID': 'V02.00.19'}
+            package = service.FirmwareTarball(archive, None, None, True)
+        self.addCleanup(package.close)
+        return package
+
+    def test_packaging_policy_matches_updater(self):
+        self.assertEqual(generator.UNSIGNED_BOARDS, service.FirmwareTarball.UNSIGNED_ALLOWED_BOARDS)
+        self.assertEqual(generator.IMAGE_SIZE, service.BootloaderFirmware.IMAGE_SIZE)
+        self.assertEqual(generator.MEMBER_NAME_RE.pattern, service.FirmwareTarball.MEMBER_NAME_RE.pattern)
+
+    def reset_updater(self, package, progress=None):
+        interactor = service.NonInteractiveInterface(progress)
+        with patch.object(service, 'MtdDevice') as mtd:
+            mtd.return_value.get_mtd_info.side_effect = lambda i: (
+                'mock', 0x20000, 0x10000, ('env', 'env.backup')[i])
+            updater = service.FirmwareUpdate(package, self.root, interactor,
+                                             reset=True, verify_package=True)
+        self.addCleanup(updater.close)
+        return updater
+
+    def check_signature_progress(self, package, expected):
+        events = []
+        updater = self.reset_updater(package, lambda stage, msg: events.append(stage))
+        for kind in ('uboot', 'env'):
+            firmware = updater.firmwares[kind]
+            firmware.get_flash_write_targets = Mock(return_value=[])
+            firmware.write = Mock()
+            firmware.read = Mock(return_value=firmware.firmware.read())
+        with patch.object(service, 'FlashWriteProtectGuard'):
+            updater.update()
+        self.assertEqual([event for event in events if event.startswith('signature-')], [expected])
+
+    def test_default(self):
+        self.generate()
+        package = self.select('SIMATIC IOT2050 Basic PG2')
+        self.assertEqual(package.inspect()['target_version'], 'V02.00.19')
+        self.assertEqual(package.get_file_name('env'), 'u-boot-initial-env')
+        self.assertFalse(hasattr(package._jsonobj.firmware[1], 'clear_otp_block'))
+        with package.get_file(self.pg2['name']) as image:
+            image.seek(0x6c0000 - 1)
+            self.assertEqual(image.read(65538), b'\0' + b'\xff' * 65536 + b'\0')
+        self.assertEqual((self.inputs / self.pg2['name']).read_bytes()[0x6c0000], 0)
+        package.PUBLIC_KEY_PATH = self.demo_public_key()
+        # PG1 image only targets unsigned boards, while PG2 targets PG2 Advanced too.
+        self.assertFalse(Path(package.get_file_path(self.pg1['name'] + '.sig')).exists())
+        self.assertTrue(Path(package.get_file_path(self.pg2['name'] + '.sig')).exists())
+        self.assertTrue(package.verify_firmware_signature(self.pg2['name']))
+        self.check_signature_progress(package, 'signature-verified')
+        pg1_pkg = self.select('SIMATIC IOT2050 Basic')
+        pg1_pkg.PUBLIC_KEY_PATH = package.PUBLIC_KEY_PATH
+        self.assertFalse(pg1_pkg.verify_firmware_signature(self.pg1['name']))
+        self.check_signature_progress(pg1_pkg, 'signature-skipped')
+
+    def test_unsigned_policy(self):
+        self.manifest['firmware'] = [
+            self.pg1,
+            dict(self.pg2, name='pg2-basic.bin', target_boards=['SIMATIC IOT2050 Basic PG2']),
+            dict(self.pg2, name='pg2-secure.bin', target_boards=['SIMATIC IOT2050 Advanced PG2']),
+        ]
+        shutil.copy(self.inputs / self.pg2['name'], self.inputs / 'pg2-basic.bin')
+        shutil.copy(self.inputs / self.pg2['name'], self.inputs / 'pg2-secure.bin')
+        self.generate()
+
+        pub = self.demo_public_key()
+
+        # PG1 and PG2 Basic images have no .sig and are accepted on those boards.
+        for board, name in (
+            ('SIMATIC IOT2050 Advanced', self.pg1['name']),
+            ('SIMATIC IOT2050 Basic PG2', 'pg2-basic.bin'),
+        ):
+            pkg = self.select(board)
+            pkg.PUBLIC_KEY_PATH = pub
+            self.assertFalse(Path(pkg.get_file_path(name + '.sig')).exists())
+            pkg.verify_firmware_signature(name)
+            # If a bogus .sig is present, verification still fails.
+            Path(pkg.get_file_path(name + '.sig')).write_bytes(b'bad')
+            with self.assertRaises(service.UpgradeError) as ctx:
+                pkg.verify_firmware_signature(name)
+            self.assertEqual(ctx.exception.code, service.ErrorCode.BAD_SIGNATURE.value)
+            # If a .sig is present but the public key is missing, verification fails.
+            pkg.PUBLIC_KEY_PATH = self.root / 'missing-public.key'
+            with self.assertRaises(service.UpgradeError) as ctx:
+                pkg.verify_firmware_signature(name)
+            self.assertEqual(ctx.exception.code, service.ErrorCode.MISSING_PUBLIC_KEY.value)
+
+        # PG2 Advanced requires a valid .sig and fails closed when missing.
+        adv = self.select('SIMATIC IOT2050 Advanced PG2')
+        adv.PUBLIC_KEY_PATH = pub
+        self.assertTrue(Path(adv.get_file_path('pg2-secure.bin.sig')).exists())
+        adv.verify_firmware_signature('pg2-secure.bin')
+        Path(adv.get_file_path('pg2-secure.bin.sig')).unlink()
+        with self.assertRaises(service.UpgradeError) as ctx:
+            adv.verify_firmware_signature('pg2-secure.bin')
+        self.assertEqual(ctx.exception.code, service.ErrorCode.MISSING_SIGNATURE.value)
+
+    def test_extra_image(self):
+        extra = dict(self.pg2, name='extra.bin', environment='extra.env', target_boards=['extra'])
+        self.manifest['firmware'].append(extra)
+        shutil.copy(self.inputs / self.pg2['name'], self.inputs / 'extra.bin')
+        (self.inputs / 'extra.env').write_text('model=extra\n')
+        self.generate()
+        package = self.select('extra')
+        self.assertEqual(package.inspect()['firmware_name'], 'extra.bin')
+        self.assertEqual(package.get_file_name('env'), 'extra.env')
+        with package.generate_env_firmware([])[1] as env:
+            self.assertEqual(env.read(), b'model=extra\n')
+        package._jsonobj.firmware[2].environment = '../outside'
+        with self.assertRaises(service.UpgradeError):
+            package.inspect()
+
+    def test_invalid_inputs(self):
+        for change in (dict(name='../image'), dict(name='missing.bin'),
+                       dict(target_boards=self.pg1['target_boards']),
+                       dict(environment=self.pg1['name'])):
+            with self.subTest(change), self.assertRaises(ValueError):
+                self.manifest['firmware'][1] = dict(self.pg2, **change)
+                self.generate()
+
+    def test_invalid_image_sizes(self):
+        self.generate()
+        for entry in (self.pg1, self.pg2):
+            package = self.select(entry['target_boards'][0])
+            source = self.inputs / entry['name']
+            extracted = Path(package.get_file_path(entry['name']))
+            for size in (0x800000, 0x8c0001):
+                with self.subTest(image=entry['name'], size=size):
+                    for path in (source, extracted):
+                        with path.open('r+b') as image:
+                            image.truncate(size)
+                    with self.assertRaisesRegex(ValueError, 'Unexpected size'):
+                        self.generate()
+                    with self.assertRaises(service.UpgradeError) as ctx:
+                        package.inspect()
+                    self.assertEqual(ctx.exception.code, service.ErrorCode.INVALID_FIRMWARE.value)
+            with source.open('wb') as image:
+                image.truncate(0x8c0000)
+
+    def test_missing_environment(self):
+        self.generate()
+        package = self.select('SIMATIC IOT2050 Basic')
+        Path(package.get_file_path('u-boot-initial-env')).unlink()
+        for name in (None, 'missing.env'):
+            with self.subTest(environment=name):
+                if name:
+                    package._jsonobj.firmware[0].environment = name
+                with self.assertRaises(service.UpgradeError) as ctx:
+                    package.inspect()
+                self.assertEqual(ctx.exception.code, service.ErrorCode.INVALID_FIRMWARE.value)
+
+    def test_rollback_uses_fixed_environment_name(self):
+        template = Path(service.__file__).with_name('update.conf.json.tmpl')
+        backup_image = json.loads(template.read_text())['firmware'][0]['name']
+        self.pg1['environment'] = backup_image
+        (self.inputs / backup_image).write_text('model=custom\n')
+        self.generate()
+        board = 'SIMATIC IOT2050 Basic'
+        package = self.select(board)
+        updater = self.reset_updater(package)
+
+        def open_fixture(path, *args, **kwargs):
+            if path == '/usr/share/iot2050/fwu/update.conf.json':
+                return template.open(*args, **kwargs)
+            if path == '/sys/firmware/devicetree/base/model':
+                return io.StringIO(board)
+            return open(path, *args, **kwargs)
+
+        with patch.object(service, 'open', open_fixture, create=True):
+            updater.firmwares['uboot'].read = Mock(return_value=bytes(0x8c0000))
+            updater.backup()
+        with tarfile.open(updater.rollback_fw_tar) as backup:
+            self.assertEqual(backup.getnames(), [backup_image, 'u-boot-initial-env', 'update.conf.json'])
+            with backup.extractfile('u-boot-initial-env') as env:
+                self.assertEqual(env.read(), b'model=custom\n')
+        with patch.object(service, 'BoardInfo') as info:
+            info.return_value.board_name = board
+            rollback = service.FirmwareUpdate(None, self.root, updater.interactor, rollback=True)
+            self.addCleanup(rollback.tarball.close)
+            self.addCleanup(rollback.close)
+            self.assertNotIn('env', rollback.firmwares)
+
+    def test_unsafe_member_names(self):
+        self.generate()
+        package = self.select('SIMATIC IOT2050 Basic')
+        sig_name = self.pg1['name'] + '.sig'
+        sig_path = Path(package.get_file_path(sig_name))
+        sig_path.write_bytes(b'sig')
+        package.extracted_files.append(str(sig_path))
+        for bad_env in (
+            '-flag.env', 'bad;id.env', 'bad env.txt', '../outside',
+            'update.conf.json', self.pg1['name'], sig_name,
+        ):
+            with self.subTest(environment=bad_env):
+                if '/' not in bad_env:
+                    env_path = Path(package.get_file_path(bad_env))
+                    if not env_path.exists():
+                        env_path.write_text('model=bad\n')
+                    if str(env_path) not in package.extracted_files:
+                        package.extracted_files.append(str(env_path))
+                package._jsonobj.firmware[0].environment = bad_env
+                with self.assertRaises(service.UpgradeError) as ctx:
+                    package.inspect()
+                self.assertEqual(ctx.exception.code, service.ErrorCode.INVALID_FIRMWARE.value)
+
+        package._jsonobj.firmware[0].environment = 'u-boot-initial-env'
+        external = self.root / 'external.bin'
+        with external.open('wb') as output:
+            output.truncate(0x8c0000)
+        for bad_image in (str(external), '../external.bin'):
+            with self.subTest(firmware=bad_image):
+                package._jsonobj.firmware[0].name = bad_image
+                with self.assertRaises(service.UpgradeError) as ctx:
+                    package.inspect()
+                self.assertEqual(ctx.exception.code, service.ErrorCode.INVALID_FIRMWARE.value)
+                with self.assertRaises(service.UpgradeError) as ctx:
+                    package.get_file(bad_image)
+                self.assertEqual(ctx.exception.code, service.ErrorCode.INVALID_FIRMWARE.value)
+                with self.assertRaises(service.UpgradeError) as ctx:
+                    package.verify_firmware_signature(bad_image)
+                self.assertEqual(ctx.exception.code, service.ErrorCode.INVALID_FIRMWARE.value)
+
+    def test_shared_image_selects_matching_entry(self):
+        self.generate()
+        package = self.select('SIMATIC IOT2050 Basic')
+        other_env = Path(package.get_file_path('basic.env'))
+        other_env.write_text('model=basic\n')
+        package.extracted_files.append(str(other_env))
+        # Simulate an external manifest reusing one binary across two board entries.
+        package._jsonobj.firmware = [
+            service.Namespace(
+                name=self.pg1['name'],
+                version='V01.00.00',
+                description='first entry',
+                type='uboot',
+                environment='u-boot-initial-env',
+                target_boards=['SIMATIC IOT2050 Advanced'],
+            ),
+            service.Namespace(
+                name=self.pg1['name'],
+                version='V02.00.00',
+                description='second entry',
+                type='uboot',
+                environment='basic.env',
+                target_boards=['SIMATIC IOT2050 Basic'],
+            ),
+        ]
+        details = package.inspect()
+        self.assertEqual(details['target_version'], 'V02.00.00')
+        self.assertEqual(details['description'], 'second entry')
+        self.assertEqual(package.get_file_name('env'), 'basic.env')
+
+        # Incompatible board must not silently fall back to u-boot-initial-env.
+        incompatible = self.select('Unknown Board')
+        with self.assertRaises(service.UpgradeError) as ctx:
+            incompatible.get_file_name('env')
+        self.assertEqual(ctx.exception.code, service.ErrorCode.INVALID_FIRMWARE.value)
+
+    def test_env_write_avoids_shell(self):
+        self.generate()
+        package = self.select('SIMATIC IOT2050 Basic')
+        updater = self.reset_updater(package)
+        env_fw = updater.firmwares['env']
+        env_fw.mtd_device.write = Mock(return_value=0)
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs))
+            out_path = Path(cmd[cmd.index('-o') + 1])
+            out_path.write_bytes(b'\x00' * 0x20000)
+            return Mock(returncode=0)
+
+        with patch.object(service.subprocess, 'run', side_effect=fake_run):
+            env_fw.write()
+
+        self.assertEqual(len(calls), 2)
+        for cmd, kwargs in calls:
+            self.assertIsInstance(cmd, list)
+            self.assertEqual(cmd[0], 'mkenvimage')
+            self.assertEqual(cmd[-1], env_fw.firmware_path)
+            self.assertFalse(kwargs.get('shell', False))
+
+    def test_worker_env_parsing(self):
+        worker_env = self.root / 'worker.env'
+        worker_env.write_text(
+            '# Trust Center worker settings\n'
+            'export TC_HOST=tc.example.internal\n'
+            'TC_PORT=8443\n'
+            "TC_WORKER='SMPK_WORKER'\n"
+            r'TC_KEYSTORE_PASSWD="foo\"baz\\qux"' + '\n'
+            "TC_TRUSTSTORE_PASSWD='single $pass #1 \\\"'\n",
+            encoding='utf-8',
+        )
+        parsed = generator.load_worker_env(worker_env)
+        self.assertEqual(parsed['TC_HOST'], 'tc.example.internal')
+        self.assertEqual(parsed['TC_PORT'], '8443')
+        self.assertEqual(parsed['TC_WORKER'], 'SMPK_WORKER')
+        self.assertEqual(parsed['TC_KEYSTORE_PASSWD'], 'foo"baz\\qux')
+        self.assertEqual(parsed['TC_TRUSTSTORE_PASSWD'], 'single $pass #1 \\"')
+
+        # Missing required key
+        missing_env = self.root / 'missing.env'
+        missing_env.write_text('TC_HOST=tc.example.internal\n', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'Missing required keys'):
+            generator.load_worker_env(missing_env)
+
+        # Malformed assignments must not leak the secret in the exception message.
+        for bad_line in (
+            'TC_KEYSTORE_PASSWD super-secret\n',
+            'TC_KEYSTORE_PASSWD="super-secret-unclosed\n',
+            "TC_KEYSTORE_PASSWD='super-secret-unclosed\n",
+            'TC_KEYSTORE_PASSWD="super-secret" trailing\n',
+        ):
+            with self.subTest(line=bad_line):
+                bad_env = self.root / 'bad.env'
+                bad_env.write_text(bad_line, encoding='utf-8')
+                with self.assertRaises(ValueError) as ctx:
+                    generator.load_worker_env(bad_env)
+                self.assertNotIn('super-secret', str(ctx.exception))
+
+    def test_production_signing(self):
+        worker_env = self.root / 'worker.env'
+        worker_env.write_text(
+            '# Trust Center worker settings\n'
+            'TC_HOST=tc.example.internal\n'
+            'TC_PORT=8443\n'
+            'TC_WORKER=SMPK_WORKER\n'
+            'TC_KEYSTORE_PASSWD=plain=pass#1\n'
+            'TC_TRUSTSTORE_PASSWD="quoted pass=2#!"\n',
+            encoding='utf-8',
+        )
+        keystore = self.root / 'keystore'
+        truststore = self.root / 'truststore'
+        signclient = self.root / 'signclient'
+        for path in (keystore, truststore, signclient):
+            path.write_bytes(b'stub')
+
+        firmware = self.inputs / 'sample.bin'
+        firmware.write_bytes(b'firmware-payload')
+        captured = {}
+
+        def fake_run(cmd, cwd, check):
+            captured['cmd'] = cmd
+            captured['cwd'] = cwd
+            captured['check'] = check
+            infile = Path(cmd[cmd.index('-infile') + 1])
+            outfile = Path(cmd[cmd.index('-outfile') + 1])
+            captured['digest'] = infile.read_bytes()
+            outfile.write_bytes(b'tc-signature')
+            return Mock(returncode=0)
+
+        with patch.object(generator.subprocess, 'run', side_effect=fake_run):
+            generator.sign_firmware(
+                firmware, worker_env, keystore, truststore, signclient, ''
+            )
+
+        self.assertFalse(captured['check'])
+        self.assertEqual(captured['digest'], hashlib.sha512(b'firmware-payload').digest())
+        self.assertEqual(captured['cmd'][captured['cmd'].index('-keystorepwd') + 1], 'plain=pass#1')
+        self.assertEqual(captured['cmd'][captured['cmd'].index('-truststorepwd') + 1], 'quoted pass=2#!')
+        self.assertEqual(captured['cmd'][captured['cmd'].index('-workerid') + 1], 'SMPK_WORKER')
+        self.assertFalse((self.inputs / 'sample.bin.hash').exists())
+        self.assertEqual((self.inputs / 'sample.bin.sig').read_bytes(), b'tc-signature')
+
+        (self.inputs / 'sample.bin.sig').unlink()
+        with patch.object(generator.subprocess, 'run', return_value=Mock(returncode=2)):
+            with self.assertRaises(RuntimeError) as ctx:
+                generator.sign_firmware(
+                    firmware, worker_env, keystore, truststore, signclient, ''
+                )
+        self.assertNotIn('plain=pass#1', str(ctx.exception))
+        self.assertNotIn('quoted pass=2#!', str(ctx.exception))
+        self.assertFalse((self.inputs / 'sample.bin.hash').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()
