@@ -58,6 +58,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  firmware-update-tests:
+    name: Firmware package and local gRPC tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-cryptography python3-packaging python3-grpcio python3-protobuf
+      - name: Exercise FWU without hardware
+        run: |
+          /usr/bin/python3 meta/recipes-devtools/firmware-update-package/test_fwu.py
+          /usr/bin/python3 meta/recipes-app/iot2050-firmware-update/test_service.py
+          node --test meta-example/recipes-webui/iot2050-cockpit-firmware/test_firmware.js
+
   debian-example-image:
     name: Debian example image
     if: github.event_name != 'workflow_dispatch' || inputs.build_debian_example_image
