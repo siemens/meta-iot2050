@@ -124,6 +124,7 @@ from abc import abstractmethod
 from enum import Enum
 from types import SimpleNamespace as Namespace
 from packaging import version
+import fwu_package as pkg
 
 # Import cryptography modules for signature verification
 from cryptography.hazmat.primitives import hashes, serialization
@@ -635,7 +636,7 @@ class FlashWriteProtectGuard():
 class BootloaderFirmware(Firmware):
     """The Bootloader Firmware class represents uboot flash operations"""
     # Fixed OSPI region used for update, readback and rollback.
-    IMAGE_SIZE = 0x8C0000
+    IMAGE_SIZE = pkg.IMAGE_SIZE
 
     def __init__(self, firmware):
         super().__init__(firmware)
@@ -1036,20 +1037,11 @@ class FirmwareUpdate():
 class FirmwareTarball(object):
     """A FirmwareTarball models a upgrade package in specified format"""
 
-    CONF_JSON = 'update.conf.json'
-    UBOOT_ENV_FILE = 'u-boot-initial-env'
-    FIRMWARE_SIG_EXT = '.sig'
+    CONF_JSON = pkg.MANIFEST
+    UBOOT_ENV_FILE = pkg.DEFAULT_ENV
+    FIRMWARE_SIG_EXT = pkg.SIGNATURE
     PUBLIC_KEY_PATH = '/usr/share/iot2050/fwu/public.key'
     SECURITY_ENV_MIN_VERSION = 'V01.07.01'
-    MEMBER_NAME_RE = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.+-]*')
-    # Boards without secure boot hardware support may use unsigned firmware images.
-    UNSIGNED_ALLOWED_BOARDS = frozenset({
-        'SIMATIC IOT2050-BASIC',
-        'SIMATIC IOT2050 Basic',
-        'SIMATIC IOT2050-ADVANCED',
-        'SIMATIC IOT2050 Advanced',
-        'SIMATIC IOT2050 Basic PG2',
-    })
 
     # "env" must be after "uboot" because uboot update will overwrite env
     # partition
@@ -1058,12 +1050,6 @@ class FirmwareTarball(object):
         "env",
         "conf"
     ]
-
-    # These limits prevent a small uploaded archive from expanding until it
-    # exhausts the root filesystem. The largest firmware image is 16 MiB, so
-    # 64 MiB leaves headroom while still bounding the extraction.
-    MAX_MEMBERS = 128
-    MAX_EXTRACTED_SIZE = 64 * 1024 * 1024
 
     def __init__(self, firmware_tarball, interactor, env_list,
                  verify_package=False):
@@ -1108,14 +1094,12 @@ class FirmwareTarball(object):
 
     def __extract_safely(self):
         """Extract regular files without trusting tar paths or link metadata."""
-        total_size = 0
         with tarfile.open(fileobj=self.firmware_tarball) as archive:
             members = archive.getmembers()
-            if len(members) > self.MAX_MEMBERS:
-                raise UpgradeError(
-                    "Firmware package contains too many files",
-                    ErrorCode.INVALID_FIRMWARE.value,
-                )
+            try:
+                pkg.check_limits(len(members), sum(member.size for member in members))
+            except ValueError as error:
+                raise UpgradeError(str(error), ErrorCode.INVALID_FIRMWARE.value) from error
             for member in members:
                 normalized_name = member.name.removeprefix("./")
                 # Update packages are intentionally flat. Rejecting all other
@@ -1128,12 +1112,6 @@ class FirmwareTarball(object):
                 if normalized_name in ("", ".", "..") or "\0" in normalized_name:
                     raise UpgradeError(
                         "Invalid firmware package member name",
-                        ErrorCode.INVALID_FIRMWARE.value,
-                    )
-                total_size += member.size
-                if total_size > self.MAX_EXTRACTED_SIZE:
-                    raise UpgradeError(
-                        "Firmware package expands beyond the size limit",
                         ErrorCode.INVALID_FIRMWARE.value,
                     )
                 source = archive.extractfile(member)
@@ -1246,13 +1224,11 @@ class FirmwareTarball(object):
                 f"Firmware image '{firmware_name}' is missing from the package",
                 ErrorCode.INVALID_FIRMWARE.value,
             )
-        size = os.path.getsize(image_path)
-        if size != BootloaderFirmware.IMAGE_SIZE:
-            raise UpgradeError(
-                f"Unexpected size for {firmware_name}: {size} bytes, "
-                f"expected {BootloaderFirmware.IMAGE_SIZE}",
-                ErrorCode.INVALID_FIRMWARE.value,
-            )
+        try:
+            pkg.check_name(firmware_name)
+            pkg.check_image(firmware_name, os.path.getsize(image_path))
+        except ValueError as error:
+            raise UpgradeError(str(error), ErrorCode.INVALID_FIRMWARE.value) from error
         self.get_file_name('env')
         return {
             "firmware_name": firmware_name,
@@ -1295,13 +1271,13 @@ class FirmwareTarball(object):
                 )
             image = getattr(selected, 'name', None)
             name = getattr(selected, 'environment', self.UBOOT_ENV_FILE)
-            reserved = {'env_assemble_file', self.CONF_JSON}
+            reserved = {pkg.ASSEMBLED_ENV, self.CONF_JSON}
             if isinstance(image, str):
                 reserved.update((image, image + self.FIRMWARE_SIG_EXT))
             path = self._extracted_file_path(name)
             if (path is None
                     or name in reserved
-                    or not self.MEMBER_NAME_RE.fullmatch(name)
+                    or not pkg.MEMBER_NAME_RE.fullmatch(name)
                     or not os.path.getsize(path)):
                 raise UpgradeError('Invalid or missing U-Boot environment',
                                    ErrorCode.INVALID_FIRMWARE.value)
@@ -1404,7 +1380,7 @@ class FirmwareTarball(object):
             return defaults
 
         preserved = {entry.partition('=')[0]: entry for entry in env_list}
-        assembled = self.get_file_path('env_assemble_file')
+        assembled = self.get_file_path(pkg.ASSEMBLED_ENV)
         with (open(defaults, encoding='utf-8', newline='') as source,
               open(assembled, 'w', encoding='utf-8') as output):
             for line in source:
@@ -1431,7 +1407,7 @@ class FirmwareTarball(object):
                                ErrorCode.INVALID_FIRMWARE.value)
         signature_path = firmware_path + self.FIRMWARE_SIG_EXT
         if not os.path.exists(signature_path):
-            if self._board_info.board_name in self.UNSIGNED_ALLOWED_BOARDS:
+            if self._board_info.board_name in pkg.UNSIGNED_BOARDS:
                 print(
                     f"Signature file not found for {firmware_name}; "
                     f"unsigned firmware is allowed on '{self._board_info.board_name}'."

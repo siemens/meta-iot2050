@@ -9,7 +9,7 @@
 # COPYING.MIT file in the top-level directory.
 #
 
-PR = "4"
+PR = "5"
 CHANGELOG_V = "${PV}-${PR}"
 
 DESCRIPTION = "OSPI Firmware Update Scripts"
@@ -18,6 +18,7 @@ MAINTAINER = "chao.zeng@siemens.com"
 SRC_URI = " \
     file://update.conf.json.tmpl \
     file://iot2050-fwu-service.py \
+    file://fwu_package.py \
     file://iot2050-firmware-update.tmpl \
     file://iot2050-fwu.service \
     file://gRPC/iot2050-firmware.proto \
@@ -49,6 +50,7 @@ do_install[prefuncs] += "iot2050_warn_demo_signing_keys"
 
 do_install() {
     install -v -d ${D}/usr/share/iot2050/fwu
+    install -m 644 ${WORKDIR}/fwu_package.py ${D}/usr/share/iot2050/fwu/
     install -v -m 755 ${WORKDIR}/iot2050-firmware-update \
         ${D}/usr/share/iot2050/fwu/
     install -v -m 755 ${WORKDIR}/iot2050-fwu-service.py \

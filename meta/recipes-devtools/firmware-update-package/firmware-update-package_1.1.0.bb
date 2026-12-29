@@ -9,7 +9,7 @@
 #
 DESCRIPTION = "Generate The Firmware Update Package"
 MAINTAINER = "Li Hua Qian <huaqian.li@siemens.com>"
-PR = "2"
+PR = "3"
 CHANGELOG_V = "${PV}-${PR}"
 
 inherit dpkg iot2050-demo-signing-warning
@@ -24,6 +24,7 @@ SIGNING_METHOD:trust-center ?= "production"
 IOT2050_WARN_DEMO_SIGNING_KEYS = "${@ '1' if (d.getVar('SIGNING_METHOD') or '') != 'production' else '0'}"
 
 SRC_URI = " \
+    file://fwu_package.py \
     file://iot2050-generate-fwu-tarball.py \
     file://update.conf.json.tmpl \
     file://custMpk.pem \
@@ -52,6 +53,7 @@ do_prepare_build() {
     install -m 0644 ${WORKDIR}/debian/${PN}.install ${S}/debian/${PN}.install
     install -m 0755 ${WORKDIR}/debian/rules ${S}/debian/rules
     cp ${WORKDIR}/iot2050-generate-fwu-tarball.py ${S}/
+    cp ${WORKDIR}/fwu_package.py ${S}/
     cp ${WORKDIR}/update.conf.json.tmpl ${S}/
 
     if [ "${SIGNING_METHOD}" != "production" ]; then

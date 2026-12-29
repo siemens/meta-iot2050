@@ -5,7 +5,6 @@
 import hashlib
 import json
 from pathlib import Path
-import re
 import shlex
 import shutil
 import subprocess
@@ -14,23 +13,11 @@ import tarfile
 import tempfile
 
 
-# Common flash image size and OTP command slot in k3-am65-iot2050-boot-image.dtsi.
-IMAGE_SIZE = 0x8C0000
+import fwu_package as pkg
+
+# OTP command slot in k3-am65-iot2050-boot-image.dtsi.
 OTP_OFFSET = 0x6C0000
 OTP_SIZE = 0x10000
-DEFAULT_ENV = 'u-boot-initial-env'
-# Match FirmwareTarball's extraction limits on the device.
-MAX_MEMBERS = 128
-MAX_EXTRACTED_SIZE = 64 * 1024 * 1024
-
-# Boards without secure boot hardware support do not require detached .sig files.
-UNSIGNED_BOARDS = frozenset({
-    'SIMATIC IOT2050-BASIC',
-    'SIMATIC IOT2050 Basic',
-    'SIMATIC IOT2050-ADVANCED',
-    'SIMATIC IOT2050 Advanced',
-    'SIMATIC IOT2050 Basic PG2',
-})
 REQUIRED_TC_KEYS = (
     'TC_HOST',
     'TC_PORT',
@@ -38,14 +25,6 @@ REQUIRED_TC_KEYS = (
     'TC_KEYSTORE_PASSWD',
     'TC_TRUSTSTORE_PASSWD',
 )
-
-
-MEMBER_NAME_RE = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.+-]*')
-
-
-def check_name(name):
-    if not isinstance(name, str) or not MEMBER_NAME_RE.fullmatch(name):
-        raise ValueError(f'Invalid package member: {name!r}')
 
 
 def load_worker_env(path):
@@ -76,7 +55,7 @@ def load_worker_env(path):
 def sign_firmware(firmware_path, worker_env_file, keystore_path,
                   truststore_path, sign_client_bin, dummy_key_path):
     firmware_path = Path(firmware_path)
-    output_sig = firmware_path.with_name(firmware_path.name + '.sig')
+    output_sig = firmware_path.with_name(firmware_path.name + pkg.SIGNATURE)
     print(f'Signing firmware binary: {firmware_path.name}')
 
     if sign_client_bin == 'dummy':
@@ -143,17 +122,17 @@ def prepare(workdir, staging, version):
         raise ValueError('Empty firmware manifest')
 
     boards = set()
-    reserved = {'update.conf.json', 'env_assemble_file'}
+    reserved = {pkg.MANIFEST, pkg.ASSEMBLED_ENV}
     environments = set()
     images = []
     for entry in manifest['firmware']:
         name = entry['name']
-        env = entry.get('environment', DEFAULT_ENV)
-        check_name(name)
-        check_name(env)
+        env = entry.get('environment', pkg.DEFAULT_ENV)
+        pkg.check_name(name)
+        pkg.check_name(env)
         if entry['type'] != 'uboot':
             raise ValueError(f'Unsupported firmware type for {name}')
-        members = {name, name + '.sig', name + '.hash'}
+        members = {name, name + pkg.SIGNATURE, name + '.hash'}
         if members & (reserved | environments) or env in reserved | members:
             raise ValueError(f'Conflicting package members: {name}, {env}')
         reserved.update(members)
@@ -171,7 +150,7 @@ def prepare(workdir, staging, version):
         clear_otp = entry.pop('clear_otp_block', False)
         if not isinstance(clear_otp, bool):
             raise ValueError(f'Invalid clear_otp_block for {name}')
-        needs_sig = not set(targets).issubset(UNSIGNED_BOARDS)
+        needs_sig = not set(targets).issubset(pkg.UNSIGNED_BOARDS)
         images.append((name, clear_otp, needs_sig))
 
     image_names = {name for name, _, _ in images}
@@ -180,8 +159,8 @@ def prepare(workdir, staging, version):
         if source.is_symlink() or not source.is_file():
             raise ValueError(f'Missing or invalid input: {source}')
         size = source.stat().st_size
-        if name in image_names and size != IMAGE_SIZE:
-            raise ValueError(f'Unexpected size for {name}: {size} bytes, expected {IMAGE_SIZE}')
+        if name in image_names:
+            pkg.check_image(name, size)
         if not size:
             raise ValueError(f'Empty environment: {source}')
         shutil.copyfile(source, staging / name)
@@ -192,7 +171,7 @@ def prepare(workdir, staging, version):
                 output.seek(OTP_OFFSET)
                 output.write(b'\xff' * OTP_SIZE)
 
-    (staging / 'update.conf.json').write_text(
+    (staging / pkg.MANIFEST).write_text(
         json.dumps(manifest, indent=4) + '\n', encoding='utf-8'
     )
     return [name for name, _, needs_sig in images if needs_sig]
@@ -201,22 +180,16 @@ def prepare(workdir, staging, version):
 def check_package_limits(members, pending_signatures=0):
     """Check the flat package against the updater's member and byte limits."""
     count = len(members) + pending_signatures
-    if count > MAX_MEMBERS:
-        raise ValueError(f'Firmware package member count {count} exceeds limit {MAX_MEMBERS}')
     total = 0
     for path in members:
         if path.is_symlink() or not path.is_file():
             raise ValueError(f'Invalid staged package member: {path.name}')
         total += path.stat().st_size
-    if total > MAX_EXTRACTED_SIZE:
-        raise ValueError(
-            f'Firmware package extracted size {total} bytes exceeds limit '
-            f'{MAX_EXTRACTED_SIZE} bytes'
-        )
+    pkg.check_limits(count, total)
 
 
 def generate(workdir, version, *sign_args):
-    check_name(version)
+    pkg.check_name(version)
     output = workdir / f'IOT2050-FW-Update-PKG-{version}.tar.xz'
     with tempfile.TemporaryDirectory(dir=workdir) as directory:
         staging = Path(directory)

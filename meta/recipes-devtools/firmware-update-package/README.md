@@ -45,7 +45,7 @@ For Trust Center signing, follow the [worker.env format](../../../meta/recipes-d
 Use literal values and put comments on separate lines. The generator reads
 assignments directly and uses Python's `shlex` for quoted values.
 
-Install `iot2050-firmware-update` **1.2.0-2 or later** on the device before
+Install `iot2050-firmware-update` **2.0.0 or later** on the device before
 deploying packages with per-image environments or relying on support for
 unsigned PG1 or PG2 Basic updates. Earlier updaters look for the shared
 `u-boot-initial-env` and can reject a missing `.sig` during verification.
