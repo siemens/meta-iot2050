@@ -3,7 +3,6 @@
 import grpc
 
 from gRPC import iot2050_firmware_pb2 as gRPC_dot_iot2050__firmware__pb2
-from google.protobuf import empty_pb2 as google_dot_protobuf_dot_empty__pb2
 
 
 class FirmwareStub(object):
@@ -15,67 +14,75 @@ class FirmwareStub(object):
         Args:
             channel: A grpc.Channel.
         """
-        self.Inspect = channel.unary_unary(
-                '/iot2050.firmware.Firmware/Inspect',
-                request_serializer=gRPC_dot_iot2050__firmware__pb2.InspectRequest.SerializeToString,
-                response_deserializer=gRPC_dot_iot2050__firmware__pb2.InspectReply.FromString,
+        self.GetCapabilities = channel.unary_unary(
+                '/iot2050.firmware.v2.Firmware/GetCapabilities',
+                request_serializer=gRPC_dot_iot2050__firmware__pb2.Empty.SerializeToString,
+                response_deserializer=gRPC_dot_iot2050__firmware__pb2.Capabilities.FromString,
                 )
-        self.Update = channel.unary_unary(
-                '/iot2050.firmware.Firmware/Update',
+        self.Inspect = channel.unary_unary(
+                '/iot2050.firmware.v2.Firmware/Inspect',
+                request_serializer=gRPC_dot_iot2050__firmware__pb2.InspectRequest.SerializeToString,
+                response_deserializer=gRPC_dot_iot2050__firmware__pb2.Inspection.FromString,
+                )
+        self.Update = channel.unary_stream(
+                '/iot2050.firmware.v2.Firmware/Update',
                 request_serializer=gRPC_dot_iot2050__firmware__pb2.UpdateRequest.SerializeToString,
-                response_deserializer=gRPC_dot_iot2050__firmware__pb2.UpdateReply.FromString,
+                response_deserializer=gRPC_dot_iot2050__firmware__pb2.OperationStatus.FromString,
+                )
+        self.Rollback = channel.unary_stream(
+                '/iot2050.firmware.v2.Firmware/Rollback',
+                request_serializer=gRPC_dot_iot2050__firmware__pb2.RollbackRequest.SerializeToString,
+                response_deserializer=gRPC_dot_iot2050__firmware__pb2.OperationStatus.FromString,
                 )
         self.GetStatus = channel.unary_unary(
-                '/iot2050.firmware.Firmware/GetStatus',
-                request_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
-                response_deserializer=gRPC_dot_iot2050__firmware__pb2.GetStatusReply.FromString,
+                '/iot2050.firmware.v2.Firmware/GetStatus',
+                request_serializer=gRPC_dot_iot2050__firmware__pb2.StatusRequest.SerializeToString,
+                response_deserializer=gRPC_dot_iot2050__firmware__pb2.OperationStatus.FromString,
                 )
-        self.WatchLogs = channel.unary_stream(
-                '/iot2050.firmware.Firmware/WatchLogs',
-                request_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
-                response_deserializer=gRPC_dot_iot2050__firmware__pb2.WatchLogsReply.FromString,
-                )
-        self.Rollback = channel.unary_unary(
-                '/iot2050.firmware.Firmware/Rollback',
-                request_serializer=gRPC_dot_iot2050__firmware__pb2.RollbackRequest.SerializeToString,
-                response_deserializer=gRPC_dot_iot2050__firmware__pb2.RollbackReply.FromString,
+        self.ListOperations = channel.unary_unary(
+                '/iot2050.firmware.v2.Firmware/ListOperations',
+                request_serializer=gRPC_dot_iot2050__firmware__pb2.Empty.SerializeToString,
+                response_deserializer=gRPC_dot_iot2050__firmware__pb2.History.FromString,
                 )
 
 
 class FirmwareServicer(object):
     """Missing associated documentation comment in .proto file."""
 
+    def GetCapabilities(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def Inspect(self, request, context):
-        """Inspect a package or validate the service-owned rollback artifact.
-        """
+        """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def Update(self, request, context):
-        """Start a package-based or raw firmware update.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def GetStatus(self, request, context):
-        """Read the current durable operation state.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def WatchLogs(self, request, context):
-        """Stream best-effort live messages; messages are not replayed.
+        """Each accepted stream begins with RUNNING and ends with one final status.
+        Disconnecting only stops progress delivery. Query by ID to recover.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def Rollback(self, request, context):
-        """Start a rollback from the service-owned backup artifact.
-        """
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetStatus(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListOperations(self, request, context):
+        """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -83,40 +90,62 @@ class FirmwareServicer(object):
 
 def add_FirmwareServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'GetCapabilities': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetCapabilities,
+                    request_deserializer=gRPC_dot_iot2050__firmware__pb2.Empty.FromString,
+                    response_serializer=gRPC_dot_iot2050__firmware__pb2.Capabilities.SerializeToString,
+            ),
             'Inspect': grpc.unary_unary_rpc_method_handler(
                     servicer.Inspect,
                     request_deserializer=gRPC_dot_iot2050__firmware__pb2.InspectRequest.FromString,
-                    response_serializer=gRPC_dot_iot2050__firmware__pb2.InspectReply.SerializeToString,
+                    response_serializer=gRPC_dot_iot2050__firmware__pb2.Inspection.SerializeToString,
             ),
-            'Update': grpc.unary_unary_rpc_method_handler(
+            'Update': grpc.unary_stream_rpc_method_handler(
                     servicer.Update,
                     request_deserializer=gRPC_dot_iot2050__firmware__pb2.UpdateRequest.FromString,
-                    response_serializer=gRPC_dot_iot2050__firmware__pb2.UpdateReply.SerializeToString,
+                    response_serializer=gRPC_dot_iot2050__firmware__pb2.OperationStatus.SerializeToString,
+            ),
+            'Rollback': grpc.unary_stream_rpc_method_handler(
+                    servicer.Rollback,
+                    request_deserializer=gRPC_dot_iot2050__firmware__pb2.RollbackRequest.FromString,
+                    response_serializer=gRPC_dot_iot2050__firmware__pb2.OperationStatus.SerializeToString,
             ),
             'GetStatus': grpc.unary_unary_rpc_method_handler(
                     servicer.GetStatus,
-                    request_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
-                    response_serializer=gRPC_dot_iot2050__firmware__pb2.GetStatusReply.SerializeToString,
+                    request_deserializer=gRPC_dot_iot2050__firmware__pb2.StatusRequest.FromString,
+                    response_serializer=gRPC_dot_iot2050__firmware__pb2.OperationStatus.SerializeToString,
             ),
-            'WatchLogs': grpc.unary_stream_rpc_method_handler(
-                    servicer.WatchLogs,
-                    request_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
-                    response_serializer=gRPC_dot_iot2050__firmware__pb2.WatchLogsReply.SerializeToString,
-            ),
-            'Rollback': grpc.unary_unary_rpc_method_handler(
-                    servicer.Rollback,
-                    request_deserializer=gRPC_dot_iot2050__firmware__pb2.RollbackRequest.FromString,
-                    response_serializer=gRPC_dot_iot2050__firmware__pb2.RollbackReply.SerializeToString,
+            'ListOperations': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListOperations,
+                    request_deserializer=gRPC_dot_iot2050__firmware__pb2.Empty.FromString,
+                    response_serializer=gRPC_dot_iot2050__firmware__pb2.History.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
-            'iot2050.firmware.Firmware', rpc_method_handlers)
+            'iot2050.firmware.v2.Firmware', rpc_method_handlers)
     server.add_generic_rpc_handlers((generic_handler,))
 
 
  # This class is part of an EXPERIMENTAL API.
 class Firmware(object):
     """Missing associated documentation comment in .proto file."""
+
+    @staticmethod
+    def GetCapabilities(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(request, target, '/iot2050.firmware.v2.Firmware/GetCapabilities',
+            gRPC_dot_iot2050__firmware__pb2.Empty.SerializeToString,
+            gRPC_dot_iot2050__firmware__pb2.Capabilities.FromString,
+            options, channel_credentials,
+            insecure, call_credentials, compression, wait_for_ready, timeout, metadata)
 
     @staticmethod
     def Inspect(request,
@@ -129,9 +158,9 @@ class Firmware(object):
             wait_for_ready=None,
             timeout=None,
             metadata=None):
-        return grpc.experimental.unary_unary(request, target, '/iot2050.firmware.Firmware/Inspect',
+        return grpc.experimental.unary_unary(request, target, '/iot2050.firmware.v2.Firmware/Inspect',
             gRPC_dot_iot2050__firmware__pb2.InspectRequest.SerializeToString,
-            gRPC_dot_iot2050__firmware__pb2.InspectReply.FromString,
+            gRPC_dot_iot2050__firmware__pb2.Inspection.FromString,
             options, channel_credentials,
             insecure, call_credentials, compression, wait_for_ready, timeout, metadata)
 
@@ -146,43 +175,9 @@ class Firmware(object):
             wait_for_ready=None,
             timeout=None,
             metadata=None):
-        return grpc.experimental.unary_unary(request, target, '/iot2050.firmware.Firmware/Update',
+        return grpc.experimental.unary_stream(request, target, '/iot2050.firmware.v2.Firmware/Update',
             gRPC_dot_iot2050__firmware__pb2.UpdateRequest.SerializeToString,
-            gRPC_dot_iot2050__firmware__pb2.UpdateReply.FromString,
-            options, channel_credentials,
-            insecure, call_credentials, compression, wait_for_ready, timeout, metadata)
-
-    @staticmethod
-    def GetStatus(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(request, target, '/iot2050.firmware.Firmware/GetStatus',
-            google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
-            gRPC_dot_iot2050__firmware__pb2.GetStatusReply.FromString,
-            options, channel_credentials,
-            insecure, call_credentials, compression, wait_for_ready, timeout, metadata)
-
-    @staticmethod
-    def WatchLogs(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_stream(request, target, '/iot2050.firmware.Firmware/WatchLogs',
-            google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
-            gRPC_dot_iot2050__firmware__pb2.WatchLogsReply.FromString,
+            gRPC_dot_iot2050__firmware__pb2.OperationStatus.FromString,
             options, channel_credentials,
             insecure, call_credentials, compression, wait_for_ready, timeout, metadata)
 
@@ -197,8 +192,42 @@ class Firmware(object):
             wait_for_ready=None,
             timeout=None,
             metadata=None):
-        return grpc.experimental.unary_unary(request, target, '/iot2050.firmware.Firmware/Rollback',
+        return grpc.experimental.unary_stream(request, target, '/iot2050.firmware.v2.Firmware/Rollback',
             gRPC_dot_iot2050__firmware__pb2.RollbackRequest.SerializeToString,
-            gRPC_dot_iot2050__firmware__pb2.RollbackReply.FromString,
+            gRPC_dot_iot2050__firmware__pb2.OperationStatus.FromString,
+            options, channel_credentials,
+            insecure, call_credentials, compression, wait_for_ready, timeout, metadata)
+
+    @staticmethod
+    def GetStatus(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(request, target, '/iot2050.firmware.v2.Firmware/GetStatus',
+            gRPC_dot_iot2050__firmware__pb2.StatusRequest.SerializeToString,
+            gRPC_dot_iot2050__firmware__pb2.OperationStatus.FromString,
+            options, channel_credentials,
+            insecure, call_credentials, compression, wait_for_ready, timeout, metadata)
+
+    @staticmethod
+    def ListOperations(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(request, target, '/iot2050.firmware.v2.Firmware/ListOperations',
+            gRPC_dot_iot2050__firmware__pb2.Empty.SerializeToString,
+            gRPC_dot_iot2050__firmware__pb2.History.FromString,
             options, channel_credentials,
             insecure, call_credentials, compression, wait_for_ready, timeout, metadata)

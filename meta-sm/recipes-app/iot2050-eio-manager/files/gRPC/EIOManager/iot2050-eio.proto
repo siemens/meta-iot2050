@@ -14,8 +14,6 @@ service EIOManager {
   rpc Deploy (DeployRequest) returns (DeployReply) {}
   rpc Retrieve (RetrieveRequest) returns (RetrieveReply) {}
   rpc SyncTime (SyncTimeRequest) returns (SyncTimeReply) {}
-  rpc UpdateFirmware (UpdateFirmwareRequest) returns (UpdateFirmwareReply) {}
-  rpc CheckFWU (CheckFWURequest) returns (CheckFWUReply) {}
   rpc ReadEIOEvent (ReadEIOEventRequest) returns (ReadEIOEventReply) {}
 }
 
@@ -72,62 +70,6 @@ message SyncTimeRequest {
 message SyncTimeReply {
   int32 status = 1;
   string message = 2;
-}
-
-/* ----------------- Update EIO firmware ----------------- */
-/* UpdateFirmwareRequest
- * - entity: 0 means updating for EIO controller
- *           1 means updating for module
- * - firmware_type: a customized string to specify the firmware type
- */
-message UpdateFirmwareRequest {
-  int32 entity = 1;
-  bytes firmware = 2;
-}
-
-/* UpdateFirmwareReply
- * - status: 0 means no error
- * - message: the detail reply message
- */
-message UpdateFirmwareReply {
-  int32 status = 1;
-  string message = 2;
-}
-
-/* ----------------- Check FWU status ----------------- */
-/* CheckFWURequest
- * - entity: 0 means checking for EIO controller
- */
-message CheckFWURequest {
-  int32 entity = 1;
-}
-
-/* CheckFWUReply
- * - status: 0 means no need to update
- *           1 means need update
- *           2 means need update, however binary data corrupted
- * - message: the detail FWU status message
- */
-message CheckFWUReply {
-  int32 status = 1;
-  string message = 2;
-  FirmwareInspection inspection = 3;
-}
-
-/* FirmwareInspection
- * - Structured controller firmware information for managed callers.
- */
-message FirmwareInspection {
-  bool supported = 1;
-  string current_version = 2;
-  string bundled_version = 3;
-  string metadata_sha1 = 4;
-  string actual_sha256 = 5;
-  bool integrity = 6;
-  bool update_needed = 7;
-  string status = 8;
-  int32 status_code = 9;
-  string detail_message = 10;
 }
 
 /* ----------------- Read EIO event ----------------- */

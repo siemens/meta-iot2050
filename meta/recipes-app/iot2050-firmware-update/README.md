@@ -23,7 +23,7 @@ This package must contain the following files:
 - **`<firmware-name>.sig`**: A detached signature for the firmware binary.
   See [On-Device Verification](#on-device-verification) for board requirements.
 
-Install `iot2050-firmware-update` 1.2.0-2 or later before using per-image
+Install `iot2050-firmware-update` 2.0.0 or later before using per-image
 environments or unsigned PG1 and PG2 Basic packages. Earlier versions can
 ignore `environment` and require a signature on these boards.
 

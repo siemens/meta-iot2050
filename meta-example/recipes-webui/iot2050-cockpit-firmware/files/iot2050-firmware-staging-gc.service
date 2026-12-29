@@ -3,6 +3,6 @@ Description=Garbage collect staged IOT2050 firmware files
 
 [Service]
 Type=oneshot
-ExecStart=/usr/sbin/iot2050-fwmgr staging-gc --older-than-seconds 86400
+ExecStart=/usr/lib/iot2050/cockpit-firmware/firmware-center.py staging-gc
 NoNewPrivileges=true
 PrivateTmp=true

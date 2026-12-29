@@ -8,12 +8,14 @@ Description=IOT2050 Extended IO Firmware Version Monitoring
 ConditionFirmware=device-tree-compatible(siemens,iot2050-advanced-sm)
 Requires=iot2050-eiofsd.service
 After=iot2050-eiofsd.service
+After=iot2050-fwu.service
+Wants=iot2050-fwu.service
 BindsTo=iot2050-eiofsd.service
 
 [Service]
 Type=simple
 ExecStart=/usr/bin/python3 -u /usr/bin/iot2050-eio-fwu-monitor
-Restart=always
+Restart=on-failure
 RestartSec=5
 
 [Install]

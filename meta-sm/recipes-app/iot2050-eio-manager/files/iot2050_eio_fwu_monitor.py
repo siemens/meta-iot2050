@@ -9,29 +9,25 @@
 #
 import sys
 import time
-import os
 import textwrap
 import subprocess
-import json
 import logging
 import grpc
-from gRPC.EIOManager.iot2050_eio_pb2 import CheckFWURequest
-from gRPC.EIOManager.iot2050_eio_pb2_grpc import EIOManagerStub
-from iot2050_eio_global import (
-    iot2050_eio_api_server
-)
+sys.path.insert(0, '/usr/share/iot2050/fwu')
+from fwu_client import FirmwareStub, INSPECT_TIMEOUT, channel, pb
 
 logger = logging.getLogger(__name__)
 
 
-def stat_led_toggle():
+def set_firmware_alert(active):
     with open('/sys/class/leds/status-led-green/brightness', 'w') as green_f, \
         open('/sys/class/leds/status-led-green/trigger', 'w') as green_blink_f, \
         open('/sys/class/leds/status-led-red/brightness', 'w') as red_f:
-        green_blink_f.write('none')
+        green_blink_f.write('none' if active else 'timer')
         green_blink_f.flush()
-        green_f.write('255')
-        red_f.write('255')
+        if active:
+            green_f.write('255')
+        red_f.write('255' if active else '0')
         green_f.flush()
         red_f.flush()
 
@@ -72,35 +68,57 @@ def list_logged_in_users():
     return []
 
 
+def inspect_controller():
+    with channel() as connection:
+        return FirmwareStub(connection).Inspect(
+            pb.InspectRequest(target=pb.EIO_CONTROLLER),
+            timeout=INSPECT_TIMEOUT, wait_for_ready=True)
+
+
 def do_fwu_check():
-    with grpc.insecure_channel(iot2050_eio_api_server) as channel:
-        stub = EIOManagerStub(channel)
-        response = stub.CheckFWU(CheckFWURequest(entity=0))
+    """Preserve the status/message interface used by the EIO config CLI."""
     try:
-        inspection = json.loads(response.message)
-    except (TypeError, ValueError):
-        return response.status, response.message
-    return response.status, inspection.get('message', response.message)
+        response = inspect_controller()
+        return response.status_code, response.message
+    except grpc.RpcError as error:
+        return 2, error.details() or 'Firmware service unavailable'
 
 
 def firmware_check():
-    status, message = do_fwu_check()
-    if status == 0:
-        return
-
-    stat_led_toggle()
-
-    # Check the firmware and reminded once on every new session if firmware
-    # is not the correct one
-    last_sessions = set(list_logged_in_users())
-    while True:
-        time.sleep(5)
-        current_sessions = set(list_logged_in_users())
-        new_sessions = current_sessions - last_sessions
-        if new_sessions:
-            broadcast_update_info(message)
-        last_sessions = current_sessions
+    # Both systemd services may be running before their socket/mount is ready.
+    # Let systemd retry transient failures without announcing a mismatch.
+    alert = False
+    try:
+        response = inspect_controller()
+        while response.status in ('update-available', 'corrupt'):
+            if not alert:
+                set_firmware_alert(True)
+                alert = True
+                last_sessions = set(list_logged_in_users())
+            # Refresh the verdict before notifying a new login, and at least
+            # once per minute while the LED is on.
+            for _ in range(12):
+                time.sleep(5)
+                sessions = set(list_logged_in_users())
+                new_sessions = sessions - last_sessions
+                last_sessions = sessions
+                if new_sessions:
+                    break
+            response = inspect_controller()
+            if new_sessions and response.status in ('update-available', 'corrupt'):
+                broadcast_update_info(response.message)
+        if response.status == 'runtime-unavailable':
+            logger.warning('EIOFS is not ready: %s', response.message)
+            return 1
+        if response.status != 'up-to-date':
+            logger.warning('Controller firmware check unavailable: %s', response.message)
+        return 0
+    except grpc.RpcError as error:
+        logger.warning('Cannot inspect controller firmware: %s', error.details())
+        return 1
+    finally:
+        if alert:
+            set_firmware_alert(False)
 
 if __name__ == "__main__":
-    firmware_check()
-    sys.exit(0)
+    sys.exit(firmware_check())

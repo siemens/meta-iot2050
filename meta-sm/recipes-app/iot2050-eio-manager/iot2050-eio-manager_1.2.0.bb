@@ -17,7 +17,7 @@ inherit dpkg-raw
 DESCRIPTION = "IOT2050 Extended IO Manager"
 MAINTAINER = "baocheng.su@siemens.com"
 
-DEPENDS = "iot2050-eio-common"
+DEPENDS = "iot2050-eio-common iot2050-firmware-update iot2050-eiofsd"
 
 SRC_URI = " \
     file://gRPC/EIOManager/iot2050_eio_pb2_grpc.py \
@@ -32,7 +32,6 @@ SRC_URI = " \
     file://iot2050-eio-cli.py \
     file://iot2050-eio-time-syncing.service \
     file://iot2050-eiod.service \
-    file://iot2050_eio_fwu.py \
     file://iot2050_eio_fwu_monitor.py \
     file://iot2050-eio-fwu-monitor.service \
     "
@@ -60,8 +59,8 @@ SRC_URI += " \
     "
 
 DEBIAN_DEPENDS = "python3, python3-grpcio, python3-dotenv, python3-jsonschema, \
-python3-yaml, python3-bitstruct, python3-libgpiod, libflashrom1, libflashrom-dev, \
-python3-progress, python3-psutil, iot2050-eio-common, iot2050-eiofsd"
+python3-yaml, python3-bitstruct, python3-psutil, iot2050-eio-common, iot2050-eiofsd, \
+iot2050-firmware-update (>= 2.0.0-2)"
 
 
 do_install() {
@@ -83,7 +82,6 @@ do_install() {
     install -v -m 755 ${WORKDIR}/iot2050-eio-time-syncing.py ${D}/usr/lib/iot2050/eio/
     install -v -m 755 ${WORKDIR}/iot2050_eio_fwu_monitor.py ${D}/usr/lib/iot2050/eio/
     install -v -m 755 ${WORKDIR}/iot2050-eio-cli.py ${D}/usr/lib/iot2050/eio/
-    install -v -m 755 ${WORKDIR}/iot2050_eio_fwu.py ${D}/usr/lib/iot2050/eio/
 
     install -v -d ${D}/usr/lib/iot2050/eio/schema
     install -v -d ${D}/usr/lib/iot2050/eio/config-template
