@@ -165,9 +165,16 @@ boot from that SD card or USB stick.
 
 ### Updating the U-Boot firmware
 
-Starting from V01.05.x, the updated firmware tarball is integrated into the
-`/usr/share/iot2050/fwu/` directory by default. To update the U-Boot firmware,
-execute the following command:
+The BSP includes [Firmware Update](meta/recipes-app/iot2050-firmware-update/README.md).
+Example, RT and SWUpdate hardware images also ship a firmware tarball in
+`/usr/share/iot2050/fwu/`. To inspect and apply the bundled update, run as root:
+
+```sh
+iot2050-fwu system inspect
+iot2050-fwu system update
+```
+
+The existing command for a specific archive remains available:
 
 ```sh
 iot2050-firmware-update /usr/share/iot2050/fwu/IOT2050-FW-Update-PKG-<Version>.tar.xz

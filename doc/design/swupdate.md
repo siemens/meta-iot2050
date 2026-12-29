@@ -60,6 +60,10 @@ rootfs.
   Plan for a storage footprint of approximately 10 GB.
 - The `.swu` bundle contains metadata that directs the update tool to write
   to the correct inactive slot.
+- Hardware Example images carry the system firmware archive in the rootfs.
+  SWUpdate delivers the archive without flashing OSPI. Confirm the new OS
+  first, then run `iot2050-fwu system update` separately if needed. A/B
+  rootfs rollback does not restore the bootloader.
 
 ## Bootloader Environment Handling
 

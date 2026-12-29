@@ -23,7 +23,7 @@ The current self-developed integrations are separate Cockpit packages:
 
 | Feature | Layer and package | Cockpit ID | Navigation | Availability | Backend boundary |
 | --- | --- | --- | --- | --- | --- |
-| Firmware | `meta-example`, `iot2050-cockpit-firmware` | `iot2050-firmware` | System | Example and SWUpdate images | `iot2050-fwmgr` and its systemd task workers |
+| Firmware | `meta-example`, `iot2050-cockpit-firmware` | `iot2050-firmware` | System | Example and SWUpdate images | Private Cockpit helper and BSP Firmware service |
 | EIO Config | `meta-sm`, `iot2050-cockpit-eio-config` | `iot2050-eio-config` | System | SM board condition | EIO configuration bridge on the loopback interface |
 | Device Admin | `meta-example`, `iot2050-cockpit-device-admin` | `iot2050-device-admin` | System | Example and SWUpdate images | Fixed-operation `iot2050-device-admin` helper |
 
@@ -92,13 +92,13 @@ manager or fixed-operation service boundary:
 Cockpit page
     -> authenticated Cockpit client
     -> fixed local client or root-only Unix socket
-    -> fwmgr/provider
+    -> local service
     -> hardware or system service
 ```
 
 Examples:
 
-- Firmware uses fwmgr and its persistent task model.
+- Firmware Center tracks operation IDs issued to the BSP Firmware service.
 - EIO Config uses its existing configuration bridge.
 - Device Admin uses fixed certificate-installation operations.
 - The Web Gateway exposes the optional image-bundled OSS Clearing archive

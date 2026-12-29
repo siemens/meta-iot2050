@@ -41,7 +41,7 @@ image are PG1 or PG2 Basic. The default PG2 image also targets PG2 Advanced,
 so it is signed. Secure Boot builds still sign the U-Boot FIT for both
 generations because they share an SPL that verifies the FIT configuration.
 
-For Trust Center signing, follow the [worker.env format](../../../meta/recipes-devtools/trust-center-credential/files/README.md#expected-workerenv-content).
+For Trust Center signing, follow the [worker.env format](../trust-center-credential/files/README.md#expected-workerenv-content).
 Use literal values and put comments on separate lines. The generator reads
 assignments directly and uses Python's `shlex` for quoted values.
 

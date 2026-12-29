@@ -73,7 +73,8 @@ Notes:
 ## Layer Responsibilities
 
 ### Core BSP: meta/
-Scope: U-Boot, TF-A, OP-TEE, kernel, firmware blobs, minimal images.
+Scope: U-Boot, TF-A, OP-TEE, kernel, device trees (including SM), firmware
+blobs, minimal images, the Firmware Update service and optional EIOFS recipe.
 Contains new `meta/recipes-core/images/meta-packages.inc` aggregating
 common base meta packages.
 
@@ -105,8 +106,8 @@ fragments. Pattern: `meta-hailo-packages.inc` publishes
 
 ### SM Variant / Extended Modules: meta-sm/
 Scope: SM variant support: configuration web UI, EIO manager, event recording,
-proximity / sensor drivers, variant DTBs. Provides `meta-sm-packages.inc` for
-aggregated packages and SM-specific DTB list extension.
+proximity / sensor drivers and optional SIOS inputs for the host EIOFS recipe.
+`meta-sm-packages.inc` selects EIOFS alongside the EIO applications.
 
 > For more details, see the [SM Variant Layer README](../../meta-sm/README.md).
 
