@@ -23,7 +23,7 @@ SRC_URI = " \
     file://iot2050-firmware-staging-gc.timer \
     "
 
-DEBIAN_DEPENDS = "cockpit, iot2050-firmware-update (>= 2.0.0-3)"
+DEBIAN_DEPENDS = "cockpit, iot2050-firmware-update (>= 2.0.0)"
 DEBIAN_CONFLICTS = "iot2050-fwmgr, iot2050-firmware-backend-sm"
 DEBIAN_REPLACES = "iot2050-fwmgr"
 
