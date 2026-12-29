@@ -1,0 +1,1 @@
+../../../recipes-app/iot2050-firmware-update/files/fwu_package.py

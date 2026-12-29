@@ -20,7 +20,8 @@ from cryptography.hazmat.primitives import serialization
 
 HERE = Path(__file__).resolve().parent
 FILES = HERE / 'files'
-COMMON = HERE.parents[2] / 'meta/recipes-app/iot2050-firmware-common/files'
+RUNTIME = HERE.parents[1] / 'recipes-app/iot2050-firmware-update/files'
+COMMON = HERE.parents[1] / 'recipes-app/iot2050-firmware-common/files'
 
 
 def load(path):
@@ -30,9 +31,10 @@ def load(path):
     return module
 
 
-generator = load(FILES / 'iot2050-generate-fwu-tarball.py')
-with patch.object(sys, 'path', [str(COMMON), *sys.path]):
-    service = load(HERE.parents[1] / 'recipes-app/iot2050-firmware-update/files/iot2050-fwu-service.py')
+with patch.object(sys, 'path', [str(RUNTIME), str(COMMON), *sys.path]):
+    import fwu_package as pkg
+    generator = load(FILES / 'iot2050-generate-fwu-tarball.py')
+    service = load(RUNTIME / 'iot2050-fwu-service.py')
 
 
 class FirmwareTest(unittest.TestCase):
@@ -72,10 +74,47 @@ class FirmwareTest(unittest.TestCase):
         self.addCleanup(package.close)
         return package
 
-    def test_packaging_policy_matches_updater(self):
-        self.assertEqual(generator.UNSIGNED_BOARDS, service.FirmwareTarball.UNSIGNED_ALLOWED_BOARDS)
-        self.assertEqual(generator.IMAGE_SIZE, service.BootloaderFirmware.IMAGE_SIZE)
-        self.assertEqual(generator.MEMBER_NAME_RE.pattern, service.FirmwareTarball.MEMBER_NAME_RE.pattern)
+    def test_package_boundaries(self):
+        pkg.check_limits(128, 64 * 1024 * 1024)
+        with self.assertRaises(ValueError):
+            pkg.check_limits(129, 0)
+        with self.assertRaises(ValueError):
+            pkg.check_limits(1, 64 * 1024 * 1024 + 1)
+
+    def test_oversized_package_rejected_before_signing(self):
+        for index in range(6):
+            name = f'extra{index}.bin'
+            self.manifest['firmware'].append(dict(self.pg2, name=name, target_boards=[f'board{index}']))
+            with (self.inputs / name).open('wb') as image:
+                image.truncate(pkg.IMAGE_SIZE)
+        with patch.object(generator, 'sign_firmware') as sign:
+            with self.assertRaisesRegex(ValueError, 'extracted size'):
+                self.generate()
+            sign.assert_not_called()
+        self.assertFalse(list(self.root.glob('*.tar.xz')))
+
+    def test_signed_package_limits(self):
+        self.generate()
+        output = next(self.root.glob('*.tar.xz'))
+        with tarfile.open(output) as archive:
+            members = archive.getmembers()
+        # Two images share one environment, plus the manifest and one signature.
+        self.assertEqual(len(members), 5)
+        size = sum(member.size for member in members)
+        output.unlink()
+
+        with patch.object(pkg, 'MAX_MEMBERS', len(members) - 1):
+            with self.assertRaisesRegex(ValueError, 'member count'):
+                self.generate()
+            self.assertFalse(output.exists())
+        with patch.object(pkg, 'MAX_EXTRACTED_SIZE', size - 1):
+            with self.assertRaisesRegex(ValueError, 'extracted size'):
+                self.generate()
+            self.assertFalse(output.exists())
+        with (patch.object(pkg, 'MAX_MEMBERS', len(members)),
+              patch.object(pkg, 'MAX_EXTRACTED_SIZE', size)):
+            self.generate()
+        self.assertTrue(output.is_file())
 
     def reset_updater(self, package, progress=None):
         interactor = service.NonInteractiveInterface(progress)
