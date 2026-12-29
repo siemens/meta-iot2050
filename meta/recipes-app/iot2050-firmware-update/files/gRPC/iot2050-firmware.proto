@@ -1,112 +1,134 @@
+// SPDX-License-Identifier: MIT
 syntax = "proto3";
 
-import "google/protobuf/empty.proto";
-
-// Main IOT2050 OSPI firmware update API.
-package iot2050.firmware;
+package iot2050.firmware.v2;
 
 service Firmware {
-  // Inspect a package or validate the service-owned rollback artifact.
-  rpc Inspect (InspectRequest) returns (InspectReply) {}
-  // Start a package-based or raw firmware update.
-  rpc Update (UpdateRequest) returns (UpdateReply) {}
-  // Read the current durable operation state.
-  rpc GetStatus (google.protobuf.Empty) returns (GetStatusReply) {}
-  // Stream best-effort live messages; messages are not replayed.
-  rpc WatchLogs (google.protobuf.Empty)
-      returns (stream WatchLogsReply) {}
-  // Start a rollback from the service-owned backup artifact.
-  rpc Rollback (RollbackRequest) returns (RollbackReply) {}
+  rpc GetCapabilities(Empty) returns (Capabilities);
+  rpc Inspect(InspectRequest) returns (Inspection);
+  // Each accepted stream begins with RUNNING and ends with one final status.
+  // Disconnecting only stops progress delivery. Query by ID to recover.
+  rpc Update(UpdateRequest) returns (stream OperationStatus);
+  rpc Rollback(RollbackRequest) returns (stream OperationStatus);
+  rpc GetStatus(StatusRequest) returns (OperationStatus);
+  rpc ListOperations(Empty) returns (History);
+}
+
+message Empty {}
+
+enum Target {
+  TARGET_UNSPECIFIED = 0;
+  SYSTEM = 1;
+  EIO_CONTROLLER = 2;
+  EIO_MODULE = 3;
+}
+
+message Capabilities {
+  repeated Target targets = 1;
+  string default_package = 2;
+}
+
+enum Component {
+  COMPONENT_DEFAULT = 0;
+  CHIP_A = 1;
+  CHIP_B = 2;
+}
+
+message FirmwareImage {
+  Component component = 1;
+  // Absolute local path. The service copies the file before acknowledging it.
+  string path = 2;
 }
 
 message InspectRequest {
-  oneof target {
-    PackageInspection package = 1;
-    RollbackInspection rollback = 2;
-  }
+  Target target = 1;
+  repeated FirmwareImage images = 2;
+  uint32 slot = 3; // Zero scans all slots.
+  bool rollback = 4;
 }
 
-message PackageInspection {
-  // Empty selects the service image-default package.
-  string firmware_path = 1;
+message Slot {
+  uint32 slot = 1;
+  string mlfb = 2;
+  string status = 3;
+  bool available = 4;
 }
 
-message RollbackInspection {}
-
-message InspectReply {
-  oneof result {
-    FirmwareInspection package = 1;
-    RollbackInspectionResult rollback = 2;
-  }
+message Inspection {
+  Target target = 1;
+  string firmware_name = 2;
+  string target_version = 3;
+  string target_board = 4;
+  bool rollback_available = 5;
+  repeated Slot slots = 6;
+  string current_version = 7;
+  string bundled_version = 8;
+  string actual_sha256 = 9;
+  bool integrity = 10;
+  bool update_needed = 11;
+  string status = 12;
+  int32 status_code = 13;
+  string message = 14;
 }
 
-message RollbackInspectionResult {}
-
-message FirmwareInspection {
-  // Name of the selected firmware image inside the package.
-  string firmware_name = 1;
-  // Version declared by the package metadata.
-  string target_version = 2;
-  // Board selected by package compatibility matching.
-  string target_board = 3;
-}
-
-message UpdateRequest {
-  oneof payload {
-    PackageUpdate package = 1;
-    RawUpdate raw = 2;
-  }
-}
-
-message PackageUpdate {
-  // Empty selects the service image-default package.
-  string firmware_path = 1;
-  // Empty selects the service-owned default rollback location.
-  string backup_dir = 2;
-  // U-Boot variables to preserve during the update.
+message SystemOptions {
+  bool force = 1;
+  bool reset = 2;
   repeated string preserve_list = 3;
-  // Reset the U-Boot environment instead of preserving it.
-  bool reset = 4;
-  // Do not create a rollback backup before flashing.
-  bool no_backup = 5;
-  // Explicitly skip signature verification for a trusted local package.
+  bool no_backup = 4;
+  string backup_dir = 5;
   bool no_verify = 6;
 }
 
-message RawUpdate {
-  // Raw firmware binary to write without package validation.
-  string firmware_path = 1;
+message UpdateRequest {
+  // Client-generated UUID. Reuse never starts a second write.
+  string operation_id = 1;
+  Target target = 2;
+  // Empty selects the bundled image for system and controller updates.
+  repeated FirmwareImage images = 3;
+  uint32 slot = 4;
+  SystemOptions system_options = 5;
 }
 
-message UpdateReply {}
+message RollbackRequest {
+  string operation_id = 1;
+  string backup_dir = 2;
+}
 
-message GetStatusReply {
-  // Current durable lifecycle state of the latest operation.
-  OperationStatus status = 1;
-  // Stable machine-readable result or error code.
-  string code = 2;
-  // Current progress or terminal summary.
+message StatusRequest {
+  string operation_id = 1; // Empty selects the latest operation.
+}
+
+enum OperationState {
+  STATE_UNSPECIFIED = 0;
+  RUNNING = 1;
+  SUCCEEDED = 2;
+  FAILED = 3;
+  INTERRUPTED = 4;
+}
+
+message ComponentResult {
+  Component component = 1;
+  // STATE_UNSPECIFIED means the requested chip was not attempted.
+  OperationState state = 2;
   string message = 3;
 }
 
-message WatchLogsReply {
-  // Best-effort display message emitted after subscription.
-  string message = 1;
+message OperationStatus {
+  string operation_id = 1;
+  Target target = 2;
+  OperationState state = 3;
+  string stage = 4;
+  string code = 5;
+  string message = 6;
+  uint32 slot = 7;
+  bool reboot_required = 8;
+  repeated ComponentResult components = 9;
+  int64 started_at = 10; // Unix seconds.
+  int64 finished_at = 11;
+  bool rollback = 12;
 }
 
-message RollbackRequest {}
-
-message RollbackReply {}
-
-enum OperationStatus {
-  // Default proto3 value; not a valid normal lifecycle state.
-  OPERATION_STATUS_UNSPECIFIED = 0;
-  // The operation was accepted and is still executing.
-  OPERATION_RUNNING = 1;
-  // The operation completed successfully.
-  OPERATION_SUCCEEDED = 2;
-  // The operation completed with an error.
-  OPERATION_FAILED = 3;
-  // The service stopped before the operation completed.
-  OPERATION_INTERRUPTED = 4;
+message History {
+  repeated OperationStatus operations = 1; // Newest first.
 }

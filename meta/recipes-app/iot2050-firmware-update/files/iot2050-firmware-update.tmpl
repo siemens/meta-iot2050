@@ -7,30 +7,19 @@
 """CLI client for the Firmware gRPC service."""
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 import subprocess
 import sys
 import tarfile
 import textwrap
-import time
+import uuid
 
 import grpc
-from google.protobuf.empty_pb2 import Empty
+from fwu_client import (FirmwareStub, INSPECT_TIMEOUT, NAMES, OPERATION_TIMEOUT,
+                        RPC_TIMEOUT, TARGETS, channel, pb)
 
-from gRPC.iot2050_firmware_pb2 import (
-    RollbackRequest,
-    RawUpdate,
-    PackageUpdate,
-    UpdateRequest,
-)
-from gRPC.iot2050_firmware_pb2_grpc import FirmwareStub
-from iot2050_firmware_global import FIRMWARE_SOCKET_TARGET
-
-
-SOCKET_TARGET = FIRMWARE_SOCKET_TARGET
-RPC_TIMEOUT = 10
-OPERATION_TIMEOUT = 600
 # Semantic service error codes mapped to the documented CLI exit codes.
 EXIT_CODES = {
     "backup-failed": 3,
@@ -43,7 +32,7 @@ EXIT_CODES = {
 }
 
 
-def parser():
+def legacy_system_parser():
     description = textwrap.dedent("""\
         Update OSPI firmware.
         Examples:
@@ -84,18 +73,24 @@ def parser():
         epilog=epilog,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    add_system_options(result, legacy=True)
+    return result
+
+
+def add_system_options(result, legacy=False):
     group = result.add_mutually_exclusive_group()
     result.add_argument("firmware", nargs="?", metavar="FIRMWARE")
     group.add_argument("-f", "--force", action="store_true",
                        help="Force update, ignore package checks")
-    group.add_argument("-p", "--preserve_list", type=str,
+    group.add_argument("-p", "--preserve_list", "--preserve-list", type=str,
                        help="Comma-separated U-Boot environment variables")
     group.add_argument("-r", "--reset", action="store_true",
                        help="Reset the U-Boot environment")
-    group.add_argument("-b", "--rollback", action="store_true",
-                       help="Rollback to the previous firmware")
-    result.add_argument("-v", "--version", action="version",
-                        version="%(prog)s version: ${PV}")
+    if legacy:
+        group.add_argument("-b", "--rollback", action="store_true",
+                           help="Rollback to the previous firmware")
+        result.add_argument("-v", "--version", action="version",
+                            version="%(prog)s version: ${PV}")
     result.add_argument(
         "--no-verify", action="store_true",
         help=("Skip signature verification for a trusted local package; "
@@ -104,11 +99,64 @@ def parser():
     backup_group = result.add_mutually_exclusive_group()
     backup_group.add_argument("-n", "--no-backup", action="store_true",
                               help="Do not generate a firmware backup")
-    backup_group.add_argument("-d", "--backup-dir", nargs=1,
+    backup_group.add_argument("-d", "--backup-dir",
                               help="Specify the firmware backup directory")
     result.add_argument("-q", "--quiet", action="store_true",
                         help="Automatically answer prompts, show progress, and do not reboot")
-    return result
+
+
+def add_module_options(parser):
+    parser.add_argument('-s', '--slot', type=int, required=True, choices=range(1, 7))
+    parser.add_argument('-fwa', '--firmware-a', '--chip-a')
+    parser.add_argument('-fwb', '--firmware-b', '--chip-b')
+
+
+def parse(argv):
+    name = os.path.basename(argv[0])
+    parser = argparse.ArgumentParser(description=__doc__)
+    if name == 'iot2050-firmware-update':
+        parser = legacy_system_parser()
+        parser.set_defaults(target='system', action='update')
+    elif name == 'iot2050-module-firmware-update':
+        add_module_options(parser)
+        parser.set_defaults(target='module', action='update')
+    else:
+        parser.add_argument('-v', '--version', action='version', version='%(prog)s version: ${PV}')
+        commands = parser.add_subparsers(required=True, dest='target')
+        commands.add_parser('capabilities')
+        commands.add_parser('history')
+        commands.add_parser('status').add_argument('operation_id', nargs='?', default='')
+        for target in TARGETS:
+            actions = commands.add_parser(target).add_subparsers(required=True, dest='action')
+            inspect = actions.add_parser('inspect')
+            update = actions.add_parser('update')
+            if target == 'module':
+                inspect.add_argument('-s', '--slot', type=int, choices=range(1, 7))
+                add_module_options(update)
+            else:
+                inspect.add_argument('firmware', nargs='?')
+                if target == 'controller':
+                    update.add_argument('firmware', nargs='?')
+                else:
+                    add_system_options(update)
+                    rollback = actions.add_parser('rollback')
+                    rollback.add_argument('-d', '--backup-dir')
+                    rollback.add_argument('-q', '--quiet', action='store_true')
+    args = parser.parse_args(argv[1:])
+    args.legacy = name in ('iot2050-firmware-update', 'iot2050-module-firmware-update')
+    if getattr(args, 'rollback', False):
+        if args.firmware is not None or args.no_backup or args.no_verify:
+            parser.error('--rollback cannot be combined with a firmware file, --no-backup or --no-verify')
+        args.action = 'rollback'
+    if args.target == 'system' and args.action == 'update':
+        if (args.legacy or args.force) and not args.firmware:
+            parser.error('No firmware specified')
+        if args.force and (args.no_backup or args.backup_dir or args.no_verify):
+            parser.error('--force cannot be combined with package options')
+    if args.target == 'module' and args.action == 'update' and not (args.firmware_a or args.firmware_b):
+        print('No firmware file specified', file=sys.stderr)
+        sys.exit(1)
+    return args
 
 
 def confirm(message, quiet, auto_answer="y"):
@@ -119,16 +167,6 @@ def confirm(message, quiet, auto_answer="y"):
         return input(f"\033[1m{message} (y/N)? \033[0m").strip().lower() == "y"
     except EOFError:
         return False
-
-
-def result_code(response, rollback=False):
-    if response.status == 2:
-        return 1 if rollback else 0
-    try:
-        return int(response.code)
-    except (TypeError, ValueError):
-        pass
-    return EXIT_CODES.get(response.code, 8)
 
 
 def absolute_path(value):
@@ -202,138 +240,117 @@ def print_preserved_environment(firmware_path, preserve_list):
     print()
 
 
-def wait_for_operation(stub, timeout=OPERATION_TIMEOUT):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            for entry in stub.WatchLogs(
-                    Empty(),
-                    timeout=min(
-                        RPC_TIMEOUT, max(1, deadline - time.monotonic())
-                    )):
-                print(entry.message, flush=True)
-        except grpc.RpcError as error:
-            if error.code() == grpc.StatusCode.NOT_FOUND:
-                raise RuntimeError(
-                    "Firmware service restarted during the operation"
-                ) from error
-            if time.monotonic() >= deadline:
-                raise
-        try:
-            response = stub.GetStatus(Empty(), timeout=RPC_TIMEOUT)
-        except grpc.RpcError as error:
-            if error.code() == grpc.StatusCode.NOT_FOUND:
-                raise RuntimeError(
-                    "Firmware service restarted during the operation"
-                ) from error
-            if time.monotonic() >= deadline:
-                raise
-            continue
-        if response.status != 1:
-            return response
-    raise TimeoutError("Firmware operation timed out")
+def print_status(status):
+    target = NAMES[status.target] + (f' slot {status.slot}' if status.slot else '')
+    print(status.operation_id, target, 'rollback' if status.rollback else 'update',
+          pb.OperationState.Name(status.state), status.code, status.message)
+    print('Started:', datetime.fromtimestamp(status.started_at, timezone.utc).isoformat())
+    if status.finished_at:
+        print('Finished:', datetime.fromtimestamp(status.finished_at, timezone.utc).isoformat())
+    for component in status.components:
+        print(pb.Component.Name(component.component), pb.OperationState.Name(component.state))
+    if status.reboot_required:
+        print('Reboot required to activate firmware.')
 
 
-def main(argv=None):
-    args = parser().parse_args(argv[1:] if argv else None)
-    if args.force and (args.no_backup or args.backup_dir or args.no_verify):
-        parser().error("argument -f/--force is not allowed with -n, -d, or --no-verify")
-    if not args.rollback and not args.firmware:
-        print("No firmware or action specified. A firmware file is required.",
-              file=sys.stderr)
-        return 2
-    if not args.rollback and not os.path.isfile(absolute_path(args.firmware)):
-        print(f"Firmware file not found: {args.firmware}", file=sys.stderr)
-        return 2
-    preserve_list = list(dict.fromkeys(
-        item.strip() for item in (args.preserve_list or "").split(",")
-        if item.strip()
-    ))
-    if not args.rollback and not args.force:
-        print_legacy_context()
-    if not confirm("\nWarning: Update may render device unbootable. Continue",
-                   args.quiet):
-        return 6
-    if args.reset and not confirm(
-            "\nWarning: All U-Boot environment variables will be reset to"
-            " factory settings. Continue",
-            args.quiet):
-        return 6
-    if args.rollback and not confirm(
-            "\nRollback the firmware to the version before the upgrade",
-            args.quiet):
-        return 6
-    if not args.rollback and not args.force and not args.reset:
-        print_preserved_environment(absolute_path(args.firmware), preserve_list)
+def images(args):
+    for key, component in [('firmware', pb.COMPONENT_DEFAULT), ('firmware_a', pb.CHIP_A),
+                           ('firmware_b', pb.CHIP_B)]:
+        path = getattr(args, key, None)
+        if path:
+            if not os.path.isfile(path):
+                raise ValueError(f'Firmware file not found: {path}')
+            yield pb.FirmwareImage(component=component, path=absolute_path(path))
 
-    channel = grpc.insecure_channel(SOCKET_TARGET)
-    stub = FirmwareStub(channel)
-    try:
-        if args.rollback:
-            stub.Rollback(RollbackRequest(), timeout=RPC_TIMEOUT)
-            response = wait_for_operation(stub)
+
+def run(stub, args):
+    if args.target == 'capabilities':
+        reply = stub.GetCapabilities(pb.Empty(), timeout=RPC_TIMEOUT)
+        print(' '.join(NAMES[target] for target in reply.targets))
+        return 0
+    if args.target == 'status':
+        print_status(stub.GetStatus(pb.StatusRequest(operation_id=args.operation_id), timeout=RPC_TIMEOUT))
+        return 0
+    if args.target == 'history':
+        for item in stub.ListOperations(pb.Empty(), timeout=RPC_TIMEOUT).operations:
+            print_status(item)
+        return 0
+
+    target = TARGETS[args.target]
+    slot = getattr(args, 'slot', 0) or 0
+    files = list(images(args))
+    if args.action == 'inspect':
+        result = stub.Inspect(pb.InspectRequest(target=target, images=files, slot=slot),
+                              timeout=INSPECT_TIMEOUT)
+        print(result, end='')
+        return 0
+
+    key = str(uuid.uuid4())
+    request = pb.UpdateRequest(operation_id=key, target=target, slot=slot, images=files)
+    if target == pb.SYSTEM:
+        if args.legacy:
+            print_legacy_context()
+        if not confirm('\nWarning: Update may render device unbootable. Continue', args.quiet):
+            return 6
+        if args.action == 'rollback':
+            if not confirm('Rollback the firmware to the version before the upgrade', args.quiet):
+                return 6
+            request = pb.RollbackRequest(operation_id=key, backup_dir=absolute_path(args.backup_dir))
         else:
-            if args.force:
-                request = UpdateRequest(
-                    raw=RawUpdate(firmware_path=absolute_path(args.firmware))
-                )
-            else:
-                request = UpdateRequest(
-                    package=PackageUpdate(
-                        firmware_path=absolute_path(args.firmware),
-                        backup_dir=absolute_path(
-                            args.backup_dir[0] if args.backup_dir else ""),
-                        preserve_list=preserve_list,
-                        reset=args.reset,
-                        no_backup=args.no_backup,
-                        no_verify=args.no_verify,
-                    )
-                )
-            stub.Update(request, timeout=RPC_TIMEOUT)
-            response = wait_for_operation(stub)
-    except grpc.RpcError as error:
-        print(f"Firmware service unavailable: {error.details()}",
-              file=sys.stderr)
-        return 8
-    except TimeoutError as error:
-        print(str(error), file=sys.stderr)
-        return 8
-    except RuntimeError as error:
-        print(str(error), file=sys.stderr)
-        return 8
-    finally:
-        channel.close()
+            if args.reset and not confirm('Reset all U-Boot environment variables', args.quiet):
+                return 6
+            names = list(dict.fromkeys(item.strip() for item in (args.preserve_list or '').split(',')
+                                       if item.strip()))
+            if args.legacy and not args.force and not args.reset:
+                print_preserved_environment(files[0].path, names)
+            request.system_options.CopyFrom(pb.SystemOptions(
+                force=args.force, reset=args.reset, preserve_list=names,
+                no_backup=args.no_backup, no_verify=args.no_verify,
+                backup_dir=absolute_path(args.backup_dir)))
 
-    if response.status != 2:
-        print(response.message, file=sys.stderr)
-        if response.code == "flashing-failed":
-            print(
-                "\n   ====================================\n"
-                "   Upgrade Failed! Please do not reboot!!\n"
-                "   The Device may become brick.\n"
-                "   Please try to rollback!\n"
-                "   ====================================",
-                file=sys.stderr,
-            )
-            if not args.quiet:
-                print("Hit the Enter Key to Exit:", file=sys.stderr)
-                try:
-                    input()
-                except EOFError:
-                    pass
-        elif response.code == "rollback-failed":
-            print(
-                "\n   ====================================\n"
-                "   Rollback failed! Please do not reboot!!\n"
-                "   The device may become unbootable.\n"
-                "   ====================================",
-                file=sys.stderr,
-            )
-        return result_code(response, args.rollback)
-    if confirm("\nWarning: Completed. Please reboot the device. Reboot now",
-               args.quiet, auto_answer="n"):
-        os.system("reboot")
-    return result_code(response, args.rollback)
+    print('Operation ID:', key, flush=True)
+    method = stub.Rollback if args.action == 'rollback' else stub.Update
+    print('Firmware update started - DO NOT INTERRUPT!', flush=True)
+    for status in method(request, timeout=OPERATION_TIMEOUT):
+        print(status.message, flush=True)
+        if status.state == pb.RUNNING:
+            continue
+        if status.state != pb.SUCCEEDED:
+            if any(item.state == pb.SUCCEEDED for item in status.components):
+                print('Partial update: some chips were written successfully.', file=sys.stderr)
+            if target == pb.SYSTEM and status.code in ('flashing-failed', 'rollback-failed'):
+                print('Upgrade failed! Please do not reboot!! Check the rollback backup.', file=sys.stderr)
+            return EXIT_CODES.get(status.code, 8) if target == pb.SYSTEM else 1
+        if status.reboot_required:
+            if target == pb.SYSTEM:
+                if confirm('Completed. Please reboot the device. Reboot now', args.quiet, 'n'):
+                    subprocess.run(['systemctl', 'reboot'], check=True)
+            elif target == pb.EIO_MODULE:
+                print('Firmware updated successfully. Please reboot the upgraded module.')
+            else:
+                print('EIO firmware update completed. Please reboot the device.')
+        return int(args.legacy and args.action == 'rollback')
+    raise RuntimeError(f'Result unknown. Check iot2050-fwu status {key} before retrying.')
+
+
+def main(argv):
+    args = parse(argv)
+    try:
+        with channel() as connection:
+            return run(FirmwareStub(connection), args)
+    except grpc.RpcError as error:
+        print(error.details(), file=sys.stderr)
+        if error.code() in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED,
+                            grpc.StatusCode.UNKNOWN, grpc.StatusCode.CANCELLED):
+            print('Check iot2050-fwu status before retrying.', file=sys.stderr)
+        if error.code() == grpc.StatusCode.INVALID_ARGUMENT:
+            return 2
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 2 if args.target == 'system' else 1
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+    return 8 if args.target == 'system' else 1
 
 
 if __name__ == '__main__':

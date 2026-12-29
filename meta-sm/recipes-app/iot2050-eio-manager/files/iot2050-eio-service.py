@@ -19,8 +19,6 @@ from gRPC.EIOManager.iot2050_eio_pb2 import (
     DeployRequest, DeployReply,
     RetrieveRequest, RetrieveReply,
     SyncTimeRequest, SyncTimeReply,
-    UpdateFirmwareRequest, UpdateFirmwareReply,
-    CheckFWURequest, CheckFWUReply, FirmwareInspection,
     ReadEIOEventRequest, ReadEIOEventReply
 )
 from gRPC.EIOManager.iot2050_eio_pb2_grpc import (
@@ -36,10 +34,6 @@ from iot2050_eio_global import (
     iot2050_eio_api_server,
     iot2050_eio_webui_api_server,
     EIO_FS_TIMESTAMP,
-)
-from iot2050_eio_fwu import (
-    update_firmware,
-    FirmwareUpdateChecker
 )
 from iot2050_eio_event import read_eio_event
 
@@ -79,34 +73,11 @@ class EIOManagerServicer(BaseEIOManagerServicer):
 
         return SyncTimeReply(status=0, message=f'{time}')
 
-    def UpdateFirmware(self, request: UpdateFirmwareRequest, context):
-        status, message = update_firmware(request.firmware, request.entity)
-        return UpdateFirmwareReply(status=status, message=f'{message}')
-
-    def CheckFWU(self, request: CheckFWURequest, context):
-        inspection = FirmwareUpdateChecker(strict=False).inspect()
-        return CheckFWUReply(
-            status=inspection['status_code'],
-            message=json.dumps(inspection, separators=(',', ':')),
-            inspection=FirmwareInspection(
-                supported=bool(inspection.get('supported')),
-                current_version=inspection.get('current_version') or '',
-                bundled_version=inspection.get('bundled_version') or '',
-                metadata_sha1=inspection.get('metadata_sha1') or '',
-                actual_sha256=inspection.get('actual_sha256') or '',
-                integrity=bool(inspection.get('integrity')),
-                update_needed=bool(inspection.get('update_needed')),
-                status=inspection.get('status') or '',
-                status_code=int(inspection.get('status_code', 2)),
-                detail_message=inspection.get('message') or '',
-            ),
-        )
-
     def ReadEIOEvent(self, request: ReadEIOEventRequest, context):
         try:
             event = read_eio_event()
         except Exception as e:
-            return ReadEIOEventReply(status=1, message=f'{e}', event=f'')
+            return ReadEIOEventReply(status=1, message=str(e), event='')
 
         return ReadEIOEventReply(status=0, message='OK', event=event)
 

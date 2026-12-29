@@ -9,17 +9,22 @@
 # COPYING.MIT file in the top-level directory.
 #
 
-PR = "6"
+PR = "1"
 CHANGELOG_V = "${PV}-${PR}"
 
-DESCRIPTION = "OSPI Firmware Update Scripts"
+DESCRIPTION = "IOT2050 system, controller and module firmware update service and CLI"
 MAINTAINER = "chao.zeng@siemens.com"
 
 SRC_URI = " \
     file://update.conf.json.tmpl \
     file://iot2050-fwu-service.py \
-    file://fwu_system.py \
     file://fwu_package.py \
+    file://fwu_client.py \
+    file://fwu_operations.py \
+    file://fwu_service.py \
+    file://fwu_system.py \
+    file://fwu_controller.py \
+    file://fwu_module.py \
     file://iot2050-firmware-update.tmpl \
     file://iot2050-fwu.service \
     file://gRPC/iot2050-firmware.proto \
@@ -43,35 +48,40 @@ inherit dpkg-raw iot2050-demo-signing-warning
 IOT2050_WARN_DEMO_SIGNING_KEYS = "1"
 IOT2050_WARN_DEMO_SIGNING_KEYS:trust-center = "0"
 
-DEBIAN_DEPENDS = "python3-cryptography, python3-grpcio, python3-packaging, u-boot-tools, iot2050-firmware-common"
+DEBIAN_DEPENDS = "python3, python3-cryptography, python3-grpcio, python3-protobuf, \
+    python3-packaging, python3-libgpiod, libflashrom1, u-boot-tools, libubootenv-tool, systemd"
+DEBIAN_PROVIDES = "iot2050-module-firmware-update"
+DEBIAN_REPLACES = "iot2050-module-firmware-update"
+DEBIAN_CONFLICTS = "iot2050-module-firmware-update, iot2050-fwmgr, iot2050-firmware-backend-sm"
+DEBIAN_BREAKS = "iot2050-eio-manager (<< 1.2.0), iot2050-cockpit-firmware (<< 0.2.0)"
 DEBIAN_BUILD_DEPENDS = "openssl"
-DEPENDS = "iot2050-firmware-common"
 
 do_install[prefuncs] += "iot2050_warn_demo_signing_keys"
 
 do_install() {
     install -v -d ${D}/usr/share/iot2050/fwu
-    install -m 644 ${WORKDIR}/fwu_system.py ${WORKDIR}/fwu_package.py ${D}/usr/share/iot2050/fwu/
+    install -m 644 ${WORKDIR}/fwu_*.py ${D}/usr/share/iot2050/fwu/
     install -v -m 755 ${WORKDIR}/iot2050-firmware-update \
         ${D}/usr/share/iot2050/fwu/
     install -v -m 755 ${WORKDIR}/iot2050-fwu-service.py \
         ${D}/usr/share/iot2050/fwu/
 
     install -v -d ${D}/usr/sbin/
-    ln -sf ../share/iot2050/fwu/iot2050-firmware-update \
-        ${D}/usr/sbin/iot2050-firmware-update
+    for command in iot2050-fwu iot2050-firmware-update iot2050-module-firmware-update; do
+        ln -sf ../share/iot2050/fwu/iot2050-firmware-update ${D}/usr/sbin/$command
+    done
     install -v -d ${D}/usr/bin/
     ln -sf ../share/iot2050/fwu/iot2050-fwu-service.py \
         ${D}/usr/bin/iot2050-fwu-service
 
     install -v -d ${D}/usr/share/iot2050/fwu/gRPC/
-    install -v -m 755 ${WORKDIR}/gRPC/iot2050_firmware_pb2.py \
+    install -v -m 644 ${WORKDIR}/gRPC/iot2050_firmware_pb2.py \
         ${D}/usr/share/iot2050/fwu/gRPC/
-    install -v -m 755 ${WORKDIR}/gRPC/iot2050_firmware_pb2_grpc.py \
+    install -v -m 644 ${WORKDIR}/gRPC/iot2050_firmware_pb2_grpc.py \
         ${D}/usr/share/iot2050/fwu/gRPC/
     install -v -m 644 ${WORKDIR}/gRPC/iot2050_firmware_pb2.pyi \
         ${D}/usr/share/iot2050/fwu/gRPC/
-    install -v -m 755 ${WORKDIR}/gRPC/iot2050-firmware.proto \
+    install -v -m 644 ${WORKDIR}/gRPC/iot2050-firmware.proto \
         ${D}/usr/share/iot2050/fwu/gRPC/
 
     install -v -d ${D}/usr/lib/systemd/system

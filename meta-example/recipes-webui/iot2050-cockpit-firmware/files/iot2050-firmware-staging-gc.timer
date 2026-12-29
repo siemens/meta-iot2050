@@ -1,5 +1,5 @@
 [Unit]
-Description=Periodic IOT2050 firmware staging cleanup
+Description=Periodic Cockpit firmware upload cleanup
 
 [Timer]
 OnBootSec=15min

@@ -1,10 +1,10 @@
 # Copyright (c) Siemens AG, 2026
 # SPDX-License-Identifier: MIT
 
-PR = "1"
+PR = "2"
 CHANGELOG_V = "${PV}-${PR}"
 
-DESCRIPTION = "Shared IPC helpers for IOT2050 EIO, event and module firmware services"
+DESCRIPTION = "Shared IPC helpers for IOT2050 EIO and event services"
 MAINTAINER = "Siemens AG"
 
 inherit dpkg-raw

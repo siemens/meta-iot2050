@@ -7,21 +7,17 @@
 #
 # SPDX-License-Identifier: MIT
 import argparse
+import os
 import sys
 import textwrap
-import time
-from concurrent.futures import ThreadPoolExecutor
-from progress.bar import Bar
 import grpc
 from gRPC.EIOManager.iot2050_eio_pb2 import (
     DeployRequest,
     RetrieveRequest,
-    UpdateFirmwareRequest
 )
 from gRPC.EIOManager.iot2050_eio_pb2_grpc import EIOManagerStub
 from iot2050_eio_global import (
     iot2050_eio_api_server,
-    EIO_FWU_MAP3_FW_BIN
 )
 from iot2050_eio_fwu_monitor import (
     do_fwu_check
@@ -44,38 +40,6 @@ def do_retrieve():
     print(f"Extended IO config retrieve message: {response.message}")
 
     return response.yaml_data
-
-
-def show_progress_bar(task, interval):
-    with Bar('Updating'.ljust(15), fill='.', bar_prefix='',
-             bar_suffix='', suffix='') as bar:
-        while True:
-            bar.next()
-            if task.done():
-                break
-            time.sleep(interval)
-
-
-def do_update_firmware(firmwares):
-    with grpc.insecure_channel(iot2050_eio_api_server) as channel:
-        stub = EIOManagerStub(channel)
-        print("===================================================")
-        print("EIO firmware update started - DO NOT INTERRUPT!")
-        print("===================================================")
-        for entity in firmwares:
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(
-                    stub.UpdateFirmware,
-                    UpdateFirmwareRequest(firmware=firmwares[entity],
-                                          entity=entity)
-                )
-                show_progress_bar(future, 0.3)
-            print()
-
-    response = future.result()
-    print(f"Extended IO firmware update result: {response.status}")
-    print(f"Extended IO firmware update message: {response.message}")
-    return response
 
 
 if __name__ == "__main__":
@@ -118,7 +82,6 @@ if __name__ == "__main__":
                                        dest="fwu_command")
     controller_parser = fwu_subparsers.add_parser("controller", help='controller help')
     controller_parser.add_argument('firmware', nargs='?', metavar='FIRMWARE',
-                                   type=argparse.FileType('rb'),
                                    help='Firmware file')
 
     args = parser.parse_args()
@@ -146,25 +109,11 @@ if __name__ == "__main__":
                 f_config.write(config_returned)
     elif args.command == 'fwu':
         if args.fwu_command == 'controller':
-            firmwares = {}
-            # Map3 firmware
+            command = ['/usr/sbin/iot2050-fwu', 'controller', 'update']
             if args.firmware:
-                firmwares[0] = args.firmware.read()
-            else:
-                firmwares[0] = open(EIO_FWU_MAP3_FW_BIN, "rb").read()
-                status, message = do_fwu_check()
-                if status == 0:
-                    # no need to update!
-                    print(message)
-                    sys.exit(0)
-
-            response = do_update_firmware(firmwares)
-            if response.status:
-                print(f"ERROR: {response.message}")
-                print("EIO firmware update failed, please try again!")
-                sys.exit(1)
-
-        print("EIO firmware update completed. Please reboot the device.")
+                command.extend(['--', args.firmware])
+            os.execv(command[0], command)
+        fwu_parser.error('Expected controller')
     else:
         parser.print_help(sys.stderr)
         sys.exit(1)

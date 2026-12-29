@@ -1,9 +1,9 @@
 /* global cockpit */
 'use strict';
 
-const command = '/usr/sbin/iot2050-fwmgr';
-let activeTask = window.sessionStorage.getItem('iot2050FirmwareTask');
-let taskRunning = false;
+const command = '/usr/lib/iot2050/cockpit-firmware/firmware-center.py';
+const savedTask = window.sessionStorage.getItem('iot2050FirmwareTask');
+let taskRunning = Boolean(savedTask);
 let backendAvailability = {};
 let moduleAvailable = true;
 let defaultSystemPackage = '';
@@ -37,7 +37,7 @@ installShellStyleSync();
 
 function runManager (args) {
   return cockpit.spawn(
-    [command, '--json', ...args],
+    [command, ...args],
     { superuser: 'require', err: 'message' },
   ).then(
     output => {
@@ -67,7 +67,7 @@ function parseManagerError (error) {
         const response = JSON.parse(line);
         if (response && response.ok === false && response.error) return response;
       } catch (ignored) {
-        // This process failure did not originate from iot2050-fwmgr JSON.
+        // The helper failed before returning JSON.
       }
     }
   }
@@ -79,7 +79,7 @@ function stageFile (file) {
   const reader = file.stream().getReader();
 
   const createTempPath = () => cockpit.spawn(
-    ['/usr/bin/mktemp', '/tmp/iot2050-fwmgr-upload-XXXXXX'],
+    ['/usr/bin/mktemp', '/tmp/iot2050-firmware-upload-XXXXXX'],
     { superuser: 'require', err: 'message' }
   ).then(path => {
     tmpPath = path.trim();
@@ -391,21 +391,23 @@ async function startRollback () {
   clearError();
   setWriteControlsDisabled(true);
   try {
-    const details = await runManager(['inspect', 'system', '--rollback']);
+    const details = await inspectRollback();
+    if (!details.available) throw new Error('No rollback firmware exists.');
     if (!window.confirm('Rollback Firmware from the verified local backup?\n\nThis restores the firmware saved before the update. Do not power off or reset the device during rollback.')) return;
-    const task = await runManager(['rollback', 'system']);
-    await pollTask(task.id);
+    await submitTask(['rollback', 'system']);
   } finally {
     if (!taskRunning) setWriteControlsDisabled(false);
   }
 }
 
 async function rebootDevice () {
+  if (taskRunning) return;
   if (!window.confirm('Reboot the device now? Firmware activation may require this restart.')) return;
   await cockpit.spawn(['/usr/bin/systemctl', 'reboot'], { superuser: 'require', err: 'message' });
 }
 
 async function startSystemUpdate () {
+  if (taskRunning) return;
   clearError();
   setSystemUpdateDisabled(true);
   let staged = null;
@@ -427,10 +429,7 @@ async function startSystemUpdate () {
       staged = null;
       return;
     }
-    const task = await runManager(['start', 'system', '--payload', JSON.stringify(payload)]);
-    staged = null;
-    setSystemUpdateDisabled(true);
-    await pollTask(task.id);
+    await submitTask(['start', 'system', '--payload', JSON.stringify(payload)]);
   } catch (error) {
     if (staged) await runManager(['staging-delete', staged.token]).catch(() => {});
     showError(error);
@@ -439,17 +438,68 @@ async function startSystemUpdate () {
   }
 }
 
-async function pollTask (taskId) {
-  activeTask = taskId;
+function trackTask (id) {
+  window.sessionStorage.setItem('iot2050FirmwareTask', id);
   taskRunning = true;
-  window.sessionStorage.setItem('iot2050FirmwareTask', taskId);
-  document.getElementById('task-panel').classList.remove('hidden');
   setWriteControlsDisabled(true);
-  const task = await runManager(['task', taskId]);
+  document.getElementById('reboot-device').classList.add('hidden');
+  document.getElementById('task-panel').classList.remove('hidden');
+  document.getElementById('task-title').textContent = 'Firmware operation';
+  document.getElementById('task-state').textContent = 'Waiting for status';
+  document.getElementById('task-state').className = 'status warn';
+  document.getElementById('task-message').textContent = `Operation ID: ${id}`;
+  document.getElementById('task-safety').className = 'task-safety warn';
+  document.getElementById('task-safety').textContent = 'Keep the device powered while checking the operation.';
+}
+
+function clearTask () {
+  taskRunning = false;
+  window.sessionStorage.removeItem('iot2050FirmwareTask');
+  restoreControlState();
+}
+
+async function submitTask (args) {
+  if (taskRunning) return;
+  const id = window.crypto.randomUUID();
+  trackTask(id);
+  try {
+    await runManager([...args, '--id', id]);
+  } catch (error) {
+    if (['INVALID_ARGUMENT', 'RESOURCE_EXHAUSTED', 'FAILED_PRECONDITION', 'NOT_FOUND', 'client-error'].includes(error.code)) {
+      clearTask();
+      document.getElementById('task-panel').classList.add('hidden');
+      throw error;
+    }
+    // The response may have been lost after the service received the write.
+    return pollTask(id, true);
+  }
+  await pollTask(id);
+}
+
+async function pollTask (taskId, recovering = false) {
+  // On reload the helper may still be validating uploads or inspecting a
+  // module (30 s timeout) before it calls Update. Only retry the lookup.
+  const deadline = Date.now() + 35000;
+  let task;
+  while (!task) {
+    try {
+      task = await runManager(['task', taskId]);
+    } catch (error) {
+      if (recovering && ['NOT_FOUND', 'UNAVAILABLE', 'DEADLINE_EXCEEDED'].includes(error.code) && Date.now() < deadline) {
+        await new Promise(resolve => window.setTimeout(resolve, 1000));
+        continue;
+      }
+      if (error.code === 'NOT_FOUND') {
+        clearTask();
+        document.getElementById('task-panel').classList.add('hidden');
+      }
+      throw error;
+    }
+  }
   document.getElementById('task-title').textContent = `${task.backend} firmware update`;
   document.getElementById('task-message').textContent =
     (task.error && errorText(task.error)) ||
-    (task.state === 'running' && task.progress_message) ||
+    task.progress_message ||
     phaseLabel(task.phase) || 'Unknown task state';
   const state = document.getElementById('task-state');
   const safety = document.getElementById('task-safety');
@@ -470,9 +520,7 @@ async function pollTask (taskId) {
     await new Promise(resolve => window.setTimeout(resolve, 1000));
     return pollTask(taskId);
   } else {
-    taskRunning = false;
-    window.sessionStorage.removeItem('iot2050FirmwareTask');
-    restoreControlState();
+    clearTask();
     if (task.state === 'succeeded') {
       clearError();
     }
@@ -492,7 +540,10 @@ async function pollTask (taskId) {
         document.getElementById('rollback-system').classList.add('hidden');
       }
     }
-    if (task.result && task.result.reboot_required) {
+    if (taskRunning) return; // A new submission may have started during rollback inspection.
+    if (task.state === 'interrupted') {
+      safety.textContent = 'The firmware service was interrupted. Verify device state before rebooting or retrying.';
+    } else if (task.result && task.result.reboot_required) {
       document.getElementById('task-message').textContent += ' — Reboot is required to activate the firmware.';
       rebootButton.textContent = 'Reboot now';
       rebootButton.classList.remove('hidden');
@@ -506,15 +557,16 @@ async function pollTask (taskId) {
 }
 
 async function startControllerUpdate () {
+  if (taskRunning) return;
   clearError();
   const details = await runManager(['inspect', 'controller']);
   const warning = `Update the EIO controller from ${details.current_version || 'unknown'} to ${details.bundled_version || 'unknown'}?\n\nSHA-256: ${details.actual_sha256}\n\nWARNING: An interrupted controller update can leave the device unusable. Do not power off or reset the device during this operation.`;
   if (!window.confirm(warning)) return;
-  const task = await runManager(['start', 'controller', '--payload', JSON.stringify({ source: 'image-default' })]);
-  await pollTask(task.id);
+  await submitTask(['start', 'controller', '--payload', JSON.stringify({ source: 'image-default' })]);
 }
 
 async function startModuleUpdate () {
+  if (taskRunning) return;
   clearError();
   const slot = Number(document.getElementById('module-slot').value);
   const fileA = document.getElementById('firmware-a').files[0];
@@ -547,13 +599,12 @@ async function startModuleUpdate () {
       stagedTokens.length = 0;
       return;
     }
-    const task = await runManager(['start', 'module', '--payload', JSON.stringify({
+    await submitTask(['start', 'module', '--payload', JSON.stringify({
       slot,
       firmware_a: stagedA ? stagedA.token : undefined,
       firmware_b: stagedB ? stagedB.token : undefined
     })]);
     stagedTokens.length = 0;
-    await pollTask(task.id);
   } finally {
     await Promise.all(stagedTokens.map(token => runManager(['staging-delete', token]).catch(() => {})));
     if (!taskRunning) setWriteControlsDisabled(false);
@@ -588,6 +639,7 @@ async function loadCapabilities () {
       try {
         await inspectController();
       } catch (error) {
+        backendAvailability.controller = false;
         setControllerControlsDisabled(true);
         showUnavailable(
           document.getElementById('controller-status'),
@@ -662,7 +714,6 @@ async function loadCapabilities () {
 
 function refreshPage (manual = false) {
   if (refreshPromise) return refreshPromise;
-  if (taskRunning && !manual) return Promise.resolve();
   const button = document.getElementById('refresh');
   const label = button.textContent;
   if (manual) {
@@ -704,8 +755,8 @@ window.addEventListener('beforeunload', event => {
   event.returnValue = '';
 });
 refreshPage().then(() => {
-  if (activeTask) pollTask(activeTask).catch(error => {
-    window.sessionStorage.removeItem('iot2050FirmwareTask');
-    showError(error);
-  });
+  if (savedTask) {
+    trackTask(savedTask);
+    pollTask(savedTask, true).catch(showError);
+  }
 });
