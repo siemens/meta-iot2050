@@ -710,91 +710,73 @@ class BootloaderFirmware(Firmware):
 
 class EnvFirmware(Firmware):
     """The EnvFirmware class represents env partition operations"""
-    def __init__(self, firmware_path, firmware):
-        super().__init__(firmware)
+    def __init__(self, firmware_path):
         self.firmware_path = firmware_path
         self.mtd_device = MtdDevice()
-
-        mtd_num = 0
-        self.env_mtd_num = None
-        self.env_bk_mtd_num = None
-        # mtd_device is typically less than 20, if one mtd device can't be
-        # located in 20 rounds, jump out the loop.
+        self._partitions = {}
         for mtd_num in range(20):
-            try:
-                mtd_dev_path, mtd_size, mtd_erasesize, mtd_name = \
-                    self.mtd_device.get_mtd_info(mtd_num)
-            except UpgradeError as e:
-                raise UpgradeError("EnvFirmware: {}".format(e.err))
-
-            if "env" == mtd_name:
-                self.env_mtd_num = mtd_num
-            if "env.backup" == mtd_name:
-                self.env_bk_mtd_num = mtd_num
-
-            if (self.env_mtd_num is not None and
-                    self.env_bk_mtd_num is not None):
+            path, size, erasesize, name = self.mtd_device.get_mtd_info(mtd_num)
+            if name in ('env', 'env.backup'):
+                self._partitions[name] = Namespace(
+                    number=mtd_num, path=path, size=size, erasesize=erasesize,
+                )
+            if len(self._partitions) == 2:
                 break
         else:
             raise UpgradeError("EnvFirmware: No env partition found")
 
+        # Prepare both copies before backup or flash. Retries reuse the same
+        # bytes, and readback compares against the primary partition's image.
+        self._images = {}
+        for partition in self._partitions.values():
+            if partition.size not in self._images:
+                self._images[partition.size] = self.prepare(partition.size)
+        primary = self._partitions['env']
+        super().__init__(io.BytesIO(self._images[primary.size]))
+
+    def prepare(self, size):
+        """Convert the selected or assembled text environment to a flash image."""
+        try:
+            image = subprocess.run(
+                ['mkenvimage', '-s', str(size), '-r', '-o', '-', self.firmware_path],
+                stdout=subprocess.PIPE, check=True,
+            ).stdout
+        except subprocess.CalledProcessError as error:
+            raise UpgradeError("Cannot generate U-Boot environment image",
+                               ErrorCode.INVALID_FIRMWARE.value) from error
+        except OSError as error:
+            raise UpgradeError(f"Cannot run mkenvimage: {error}") from error
+        if len(image) != size:
+            raise UpgradeError(
+                f"Unexpected U-Boot environment size: {len(image)} bytes, expected {size}",
+                ErrorCode.INVALID_FIRMWARE.value,
+            )
+        return image
+
     def get_flash_write_targets(self):
         """Return MTD partition targets for env and env.backup partitions."""
         return [
-            self.mtd_device.get_write_target(mtd_num)
-            for mtd_num in (self.env_mtd_num, self.env_bk_mtd_num)
+            self.mtd_device.get_write_target(partition.number)
+            for partition in self._partitions.values()
         ]
 
     def write(self):
-        """A env firmware can write contents to the env partition"""
-        with tempfile.NamedTemporaryFile() as env_default_binary:
-            for mtd_num in self.env_mtd_num, self.env_bk_mtd_num:
-                try:
-                    mtd_dev_path, mtd_size, mtd_erasesize, mtd_name = \
-                        self.mtd_device.get_mtd_info(mtd_num)
-                    subprocess.run(
-                        [
-                            'mkenvimage', '-s', str(mtd_size), '-r',
-                            '-o', env_default_binary.name, self.firmware_path,
-                        ],
-                        check=True,
-                    )
-                    with open(env_default_binary.name, "rb") as env_binary:
-                        firmware_content = env_binary.read()
-                    firmware_size = len(firmware_content)
-                    if self.firmware and not self.firmware.closed:
-                        self.firmware.close()
-                    self.firmware = io.BytesIO(firmware_content)
-                    self.firmware.seek(0)
-                    firmware_size = self.mtd_device.write(
-                        mtd_dev_path, mtd_size, mtd_erasesize,
-                        self.firmware, firmware_size
-                    )
-                    self.firmware.seek(0)
-                    if firmware_size > 0:
-                        raise UpgradeError("Write env failed")
-                except subprocess.CalledProcessError as error:
-                    print(error.stdout)
-                    raise UpgradeError("EnvFirmware: Run mkenvimage failed")
-                except UpgradeError as e:
-                    raise UpgradeError("EnvFirmware: {}".format(e.err))
+        """Write the prepared image from the start on every attempt."""
+        for name in ('env', 'env.backup'):
+            partition = self._partitions[name]
+            with io.BytesIO(self._images[partition.size]) as image:
+                remaining = self.mtd_device.write(
+                    partition.path, partition.size, partition.erasesize,
+                    image, partition.size,
+                )
+                if remaining > 0:
+                    raise UpgradeError(f"Write {name} failed")
 
     def read(self):
-        """A env firmware can read contents from the env partition"""
-        mtd_in_memory = b''
-        try:
-            mtd_dev_path, mtd_size, mtd_erasesize, mtd_name = \
-                self.mtd_device.get_mtd_info(self.env_mtd_num)
-
-            if "env" == mtd_name:
-                mtd_in_memory = self.mtd_device.read(mtd_dev_path,
-                                                     mtd_size,
-                                                     mtd_erasesize,
-                                                     mtd_size)
-        except UpgradeError as e:
-            raise UpgradeError("EnvFirmware: {}".format(e.err))
-
-        return mtd_in_memory
+        """Read the primary environment for verification."""
+        primary = self._partitions['env']
+        return self.mtd_device.read(primary.path, primary.size,
+                                    primary.erasesize, primary.size)
 
 class ForceUpdate():
     def __init__(self, interactor, firmware, firmware_type="uboot"):
@@ -874,21 +856,17 @@ class FirmwareUpdate():
                         continue
                     if not reset:
                         env_list = self.tarball.get_preserved_uboot_env()
-                        env_path, env_binary = \
-                            self.tarball.generate_env_firmware(env_list)
-                        self.firmwares[firmware_type] = \
-                            EnvFirmware(env_path, env_binary)
+                        env_path = self.tarball.generate_env_firmware(env_list)
                     else:
                         name = self.tarball.get_file_name(firmware_type)
-                        self.firmwares[firmware_type] = EnvFirmware(
-                            self.tarball.get_file_path(name), self.tarball.get_file(name)
-                        )
+                        env_path = self.tarball.get_file_path(name)
+                    self.firmwares[firmware_type] = EnvFirmware(env_path)
                 elif firmware_type ==  self.tarball.FIRMWARE_TYPES[2]:
                     self.firmwares[firmware_type] = \
                         Firmware(self.tarball.get_file(self.tarball.CONF_JSON))
-        except UpgradeError as e:
-            raise UpgradeError(e.err, e.code)
-
+        except UpgradeError:
+            self.close()
+            raise
 
     def close(self):
         """Release package files deterministically after a manager task."""
@@ -930,11 +908,10 @@ class FirmwareUpdate():
                         i += 1
                     fw_name = tmpl_json['firmware'][0]['name']
                 elif self.tarball.FIRMWARE_TYPES[1] == firmware_type:
-                    # Keep the backup layout independent of per-image names.
+                    # Keep the original text format and stable backup name.
                     fw_name = self.tarball.UBOOT_ENV_FILE
-                    file = self.firmwares[firmware_type].firmware
-                    file.seek(0)
-                    file_content = file.read()
+                    env_path = self.firmwares[firmware_type].firmware_path
+                    file_content = Path(env_path).read_bytes()
                 elif self.tarball.FIRMWARE_TYPES[2] == firmware_type:
                     fw_name = self.tarball.CONF_JSON
                     with open("/sys/firmware/devicetree/base/model", "r") as model_f:
@@ -1451,7 +1428,7 @@ class FirmwareTarball(object):
                 file.write(value)
                 file.write("\n")
 
-        return uboot_env_assemble_file, open(uboot_env_assemble_file, 'rb')
+        return uboot_env_assemble_file
 
     def verify_firmware_signature(self, firmware_name) -> bool:
         """

@@ -39,8 +39,10 @@ To perform a standard update, simply provide the path to the firmware package:
 iot2050-firmware-update <firmware-package>.tar.xz
 ```
 
-The tool will automatically back up the current firmware before proceeding. If the
-update fails, it can be rolled back.
+The service assembles the U-Boot environment and runs `mkenvimage` for the
+environment partitions before backing up the current firmware or writing to
+flash. If conversion fails, the existing rollback backup and flash contents
+remain unchanged. Flash retries reuse the prepared environment image.
 
 Firmware writes run asynchronously in the firmware service. The command
 receives an operation ID, displays live operation messages, and waits for the
