@@ -1,14 +1,56 @@
-# IOT2050 Firmware Update Tool
+# IOT2050 Firmware Update 2.0
 
-This document describes the `iot2050-firmware-update` command-line tool, which is
-used to update the OSPI flash firmware (bootloader) on the IOT2050 device.
+The BSP installs `iot2050-fwu` and `iot2050-fwu.service`. Run the CLI as root
+on the device. The service manages system bootloader updates and rollback,
+SM controller updates and module updates. It accepts one write at a time
+across the CLI, Cockpit and local gRPC clients. A concurrent write returns
+`RESOURCE_EXHAUSTED` immediately. A completed update can be followed by
+another update before reboot if the target hardware is ready.
 
-The tool is designed to be robust, providing features like automatic backups,
-rollbacks, and U-Boot environment preservation. It also includes a security
-mechanism to verify the integrity and authenticity of firmware before
-installation.
+```sh
+iot2050-fwu capabilities
+iot2050-fwu system inspect /path/to/update.tar.xz
+iot2050-fwu system update /path/to/update.tar.xz
+iot2050-fwu system rollback
+iot2050-fwu controller inspect
+iot2050-fwu controller update
+iot2050-fwu module inspect
+iot2050-fwu module update --slot 1 --chip-a a.bin --chip-b b.bin
+iot2050-fwu status
+iot2050-fwu history
+```
 
-## Firmware Update Package
+**Keep power connected throughout an update.** The CLI prints an operation
+UUID before submitting a write. After a disconnect, run `iot2050-fwu status
+<uuid>` to check that specific operation. `status` without an ID selects the
+latest operation, which may belong to another user. The service keeps ten
+results across restarts. `INTERRUPTED` means the hardware outcome is unknown.
+Check the device before retrying. See `journalctl -u iot2050-fwu` for logs.
+
+Omitting the system package selects the bundled archive, if installed.
+Each normal system update replaces the previous rollback backup. The
+`--backup-dir` option selects an existing or new directory under a trusted,
+root-owned path; use the same directory for rollback. Backups from older
+releases without a matching `.tar.json` integrity record cannot be restored.
+
+On SM hardware, `controller update` checks the bundled MAP3 image against
+its metadata and skips an up-to-date controller. If damaged MAP3 firmware
+prevents EIOFS from reporting the current version, the command still writes
+the verified bundled image to recover the controller. You can also specify
+a trusted 1 MiB controller binary explicitly. Module inspection and writes
+start the host EIOFS daemon on demand. Supply chip A, B or both. A is
+written first, and `status` reports the individual results if B fails.
+
+## Compatibility
+
+The system commands below retain their original syntax and exit codes,
+including `1` on successful legacy rollback. `iot2050-fwu` uses `0` for
+success. `iot2050-module-firmware-update -s 1 -fwa a.bin -fwb b.bin` and
+`iot2050-eio fwu controller [firmware.bin]` also use the same service.
+Install matching client and server packages together. For gRPC migration,
+see the [Firmware Center design](../../../doc/design/firmware-center.md).
+
+## System Firmware Update Package
 
 The tool uses a `.tar.xz` compressed tarball as the standard update package.
 This package must contain the following files:
@@ -42,13 +84,12 @@ iot2050-firmware-update <firmware-package>.tar.xz
 The service assembles the U-Boot environment and runs `mkenvimage` for the
 environment partitions before backing up the current firmware or writing to
 flash. If conversion fails, the existing rollback backup and flash contents
-remain unchanged. Flash retries reuse the prepared environment image.
+remain unchanged. The service reads back both `env` and `env.backup` and
+compares each copy with the image prepared for its partition size. Flash
+retries reuse the prepared images and the original rollback backup.
 
-Firmware writes run asynchronously in the firmware service. The command
-receives an operation ID, displays live operation messages, and waits for the
-durable final result. The service keeps the operation status and final result
-available after a client disconnect or service restart; live messages are not
-stored for later replay.
+The service owns the update inputs once it acknowledges the operation.
+Closing the client stops live output and leaves the worker running.
 
 ### Key Features and Options
 
@@ -73,8 +114,8 @@ stored for later replay.
   initial environment file selected for the board.
 
 - **Force Update (`-f`, `--force`)**:
-  Forces the installation of a raw firmware binary file, bypassing all safety
-  checks (e.g., version and board compatibility). This is a powerful feature
+  Writes a raw `0x8c0000`-byte image without package verification, board
+  compatibility checks or a backup. This is a powerful feature
   intended for development and debugging purposes only. Use with extreme
   caution, as it can render the device unbootable if an incorrect or corrupt
   firmware is used.

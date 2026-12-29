@@ -2,14 +2,13 @@
 
 ## Overview
 
-The `meta` layer provides the core hardware enablement for the Siemens IoT2050
-platform. This layer contains only the essential components required to boot a
-Debian-based OS on IoT2050 hardware.
+The `meta` layer provides hardware enablement and firmware maintenance for
+the Siemens IoT2050 platform.
 
 ## Scope & Purpose
 
-- **Hardware Enablement Only**: Does not include applications, demos, or
-  optional features.
+- **Hardware Enablement**: Includes the SM device tree and optional host
+  EIOFS recipe. The base image builds without SIOS binaries or Cockpit.
 - **Minimal Bootable System**: Contains only the essential packages for
   IoT2050 hardware operation.
 - **Foundation Layer**: All other feature and variant layers depend on this
@@ -25,6 +24,9 @@ Debian-based OS on IoT2050 hardware.
 - `recipes-bsp/`: Bootloader (U-Boot) and firmware.
 - `recipes-kernel/`: Linux kernel and device trees.
 - `recipes-core/images/`: The base image recipe.
+- [Firmware Update](recipes-app/iot2050-firmware-update/README.md): BSP service and CLI.
+- [Firmware package generator](recipes-devtools/firmware-update-package/README.md):
+  optional system update payload for product images.
 - `recipes-core/packagegroups/`: Hardware-specific package groups.
 
 ### Images

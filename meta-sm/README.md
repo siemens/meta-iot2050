@@ -2,8 +2,8 @@
 
 _Applies to meta-iot2050 v1.6.0+ modular layout._
 
-This layer supplies the optional SM variant user-space components and device
-tree for boards equipped with the additional peripherals.
+This layer supplies optional SM user-space components and inputs for the
+host EIOFS package. The BSP supplies the SM device tree and firmware service.
 
 ## Overview
 
@@ -18,8 +18,7 @@ the `sm.yml` fragment, which sets `IOT2050_SM_SUPPORT=1`.
 |----------|-------|
 | Sensors & IO mgmt | EIO manager, proximity / event utilities |
 | Variant services | Event recording, Cockpit-based Extended IO management |
-| Firmware helper  | Module firmware update helper (for the signal module) |
-| Device tree      | SM-specific DTB addition(s) |
+| EIOFS inputs | Optional SIOS daemon, controller image and version metadata |
 
 ## Build
 
@@ -47,7 +46,7 @@ IOT2050_META_SM_PACKAGES ?= " \
 		iot2050-eio-manager \
 		iot2050-event-record \
 		iot2050-cockpit-eio-config \
-		iot2050-module-firmware-update \
+		iot2050-eiofsd \
 		"
 ```
 Image recipes will append this list to `IMAGE_INSTALL` only when
@@ -65,7 +64,7 @@ through the HTTPS gateway at `/`.
 
 ## Device Tree Integration
 
-This layer appends the SM-specific Device Tree Blob (DTB):
+The base BSP includes the SM-specific Device Tree Blob (DTB):
 `ti/k3-am6548-iot2050-advanced-sm.dtb`
 
 The bootloader logic automatically selects the correct DTB for the detected

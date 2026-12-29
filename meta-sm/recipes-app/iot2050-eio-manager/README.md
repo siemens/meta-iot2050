@@ -6,7 +6,7 @@ IOs, currently the PLC1200 signal modules.
 This subsystem is only valid on IOT2050-SM variant at the moment.
 
 The core is an RPC service implemented with gRPC. Its default API endpoint is
-the root-only Unix socket `/run/iot2050/eio.sock`; socket permissions provide
+the root-only Unix socket `/run/iot2050-eio/eio.sock`; socket permissions provide
 the local authentication boundary. A TCP endpoint is available only when an
 explicit local configuration overrides the default.
 
@@ -16,7 +16,7 @@ In addition:
    controller.
  - A cli tool for communicating with the gRPC server:
    - Deploy/Retrieve extended IO configurations
-   - Update firmware for the extended IO controller or modules.
+    - Forward `iot2050-eio fwu controller` to the BSP's `iot2050-fwu` CLI.
  - A firmware updating monitoring service for notify updating while
    firmware does not match.
 
@@ -34,7 +34,7 @@ An example:
 
 ```python
 # Root-only Unix socket used by the local EIO gRPC service
-EIO_API_SERVER_SOCKET="/run/iot2050/eio.sock"
+EIO_API_SERVER_SOCKET="/run/iot2050-eio/eio.sock"
 
 # Periodically syncing timestamp to Extended IO controller
 EIO_TIME_SYNC_INTERVAL=30
@@ -52,14 +52,6 @@ EIO_SCHEMA_ROOT="${PWD}/config-schema"
 # template file for yaml config
 EIO_CONFIG_TEMP_ROOT="${PWD}/config-template"
 
-# FWU: metadata file
-EIO_FWU_META="${PWD}/bin/firmware-version"
-
-# Extended IO FUSE filesystem path for controller FW version
-EIO_FS_FW_VER="/tmp/eiofs-proc-version"
-
-# MAP3 firmware path
-EIO_FWU_MAP3_FW_BIN="${PWD}/bin/map3-fw.bin"
 ```
 
 Then under `files` folder, run:

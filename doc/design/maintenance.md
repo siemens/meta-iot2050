@@ -62,14 +62,13 @@ To apply a firmware update package from the running system:
 iot2050-firmware-update /usr/share/iot2050/fwu/IOT2050-FW-Update-PKG-<Version>.tar.xz
 ```
 
-The command is a client for the root-only Firmware service. Firmware writes
-run asynchronously on the service and report live operation messages while
-the command waits for the final operation result. The Firmware Center uses
-`/usr/sbin/iot2050-fwmgr`, durable tasks, and systemd workers as its user-facing
-task interface. Managed requests use the service-owned
-`${HOME}/.rollback_fw/rollback_backup_fw.tar` identity and require a valid
-signature. The command-line client may select an explicit backup directory or
-signature policy only where the configured security checks permit it.
+The CLI and [Firmware Center](firmware-center.md) use the same root-only
+firmware service. Run `iot2050-fwu status <uuid>` after a disconnect and
+`iot2050-fwu history` to list the ten most recent operations. System updates
+use `/root/.rollback_fw/rollback_backup_fw.tar` by default. The service
+applies the board's package verification policy. See the
+[CLI guide](../../meta/recipes-app/iot2050-firmware-update/README.md) for
+controller and module commands, rollback and legacy options.
 
 ## Selecting Boot Device (Temporary Override)
 In the U-Boot serial console, you can temporarily change the boot device:
