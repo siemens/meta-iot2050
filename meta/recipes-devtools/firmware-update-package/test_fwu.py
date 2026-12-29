@@ -21,7 +21,6 @@ from cryptography.hazmat.primitives import serialization
 HERE = Path(__file__).resolve().parent
 FILES = HERE / 'files'
 RUNTIME = HERE.parents[1] / 'recipes-app/iot2050-firmware-update/files'
-COMMON = HERE.parents[1] / 'recipes-app/iot2050-firmware-common/files'
 
 
 def load(path):
@@ -31,10 +30,10 @@ def load(path):
     return module
 
 
-with patch.object(sys, 'path', [str(RUNTIME), str(COMMON), *sys.path]):
+with patch.object(sys, 'path', [str(RUNTIME), *sys.path]):
     import fwu_package as pkg
     generator = load(FILES / 'iot2050-generate-fwu-tarball.py')
-    service = load(RUNTIME / 'iot2050-fwu-service.py')
+    service = load(RUNTIME / 'fwu_system.py')
 
 
 class FirmwareTest(unittest.TestCase):
@@ -131,11 +130,8 @@ class FirmwareTest(unittest.TestCase):
         events = []
         updater = self.reset_updater(package, lambda stage, msg: events.append(stage))
         for kind in ('uboot', 'env'):
-            firmware = updater.firmwares[kind]
-            firmware.get_flash_write_targets = Mock(return_value=[])
-            firmware.write = Mock()
-            firmware.read = Mock(return_value=firmware.firmware.read())
-        with patch.object(service, 'FlashWriteProtectGuard'):
+            updater.firmwares[kind].get_flash_write_targets = Mock(return_value=[])
+        with patch.object(service, 'FlashWriteProtectGuard'), patch.object(service, 'flash_and_verify'):
             updater.update()
         self.assertEqual([event for event in events if event.startswith('signature-')], [expected])
 
@@ -201,6 +197,8 @@ class FirmwareTest(unittest.TestCase):
         with self.assertRaises(service.UpgradeError) as ctx:
             adv.verify_firmware_signature('pg2-secure.bin')
         self.assertEqual(ctx.exception.code, service.ErrorCode.MISSING_SIGNATURE.value)
+        self.assertIn('pg2-secure.bin.sig', str(ctx.exception))
+        self.assertNotIn(adv.extract_path, str(ctx.exception))
 
     def test_extra_image(self):
         extra = dict(self.pg2, name='extra.bin', environment='extra.env', target_boards=['extra'])
@@ -426,6 +424,7 @@ class FirmwareTest(unittest.TestCase):
         self.generate()
         image = b'X' * 0x20000
         writes = []
+        progress = Mock()
 
         def write(path, size, erasesize, stream, length):
             writes.append((path, stream.read()))
@@ -451,11 +450,69 @@ class FirmwareTest(unittest.TestCase):
             mtd.write.side_effect = write
             mtd.read.return_value = image
             service.update_firmware(next(self.root.glob('*.tar.xz')), self.root,
-                                    preserve_list=['boot_targets'])
+                                    preserve_list=['boot_targets'], progress=progress)
+        warning, = [c.args[1] for c in progress.call_args_list
+                    if c.args[0] == 'security-env-preserve-warning']
+        self.assertNotIn('\033', warning)
         self.assertEqual(sum(c.args[0][0] == 'mkenvimage' for c in run.call_args_list), 1)
         backup.assert_called_once()
         self.assertEqual(write_boot.call_count, 2)
         self.assertEqual(writes, [('mtd0', image), ('mtd1', image)] * 2)
+        self.assertEqual([c.args[0] for c in mtd.read.call_args_list], ['mtd0', 'mtd1'])
+
+    def test_environment_readback_uses_each_partition_size(self):
+        self.generate()
+        images = {'mtd0': b'A' * 0x20000, 'mtd1': b'B' * 0x10000}
+        prepared = [Mock(stdout=image) for image in images.values()]
+        with (self.mock_flash(backup_size=0x10000) as (mtd, backup, guard, write_boot),
+              patch.object(service.subprocess, 'run', side_effect=prepared)):
+            mtd.write.return_value = 0
+            mtd.read.side_effect = lambda path, *args: images[path]
+            service.update_firmware(next(self.root.glob('*.tar.xz')), self.root, reset=True)
+        self.assertEqual([c.args for c in mtd.read.call_args_list], [
+            ('mtd0', 0x20000, 0x10000, 0x20000), ('mtd1', 0x10000, 0x10000, 0x10000)])
+        write_boot.assert_called_once()
+
+    def test_corrupt_environment_copy_fails_after_retries(self):
+        self.generate()
+        image = b'X' * 0x20000
+        for device, name in [('mtd0', 'env'), ('mtd1', 'env.backup')]:
+            with (self.subTest(partition=name), self.mock_flash() as (mtd, backup, guard, write_boot),
+                  patch.object(service.subprocess, 'run', return_value=Mock(stdout=image)) as prepare):
+                mtd.write.return_value = 0
+                mtd.read.side_effect = lambda path, *args: bytes(len(image)) if path == device else image
+                with self.assertRaises(service.UpgradeError) as ctx:
+                    service.update_firmware(next(self.root.glob('*.tar.xz')), self.root, reset=True)
+                self.assertEqual(ctx.exception.code, service.ErrorCode.FLASHING_FAILED.value)
+                self.assertEqual(str(ctx.exception), f'{name} readback verification failed')
+                self.assertEqual(write_boot.call_count, 4)
+                prepare.assert_called_once()
+                backup.assert_called_once()
+
+    def test_short_mtd_io_is_rejected(self):
+        device = self.root / 'mtd0'
+        device.write_bytes(b'old')
+        mtd = service.MtdDevice()
+        with self.assertRaisesRegex(service.UpgradeError, 'Short read'):
+            mtd.read(device, 4, 4, 4)
+        with self.assertRaisesRegex(service.UpgradeError, 'Short read'):
+            mtd.write(device, 4, 4, io.BytesIO(b'data'), 4)
+        device.write_bytes(b'old!')
+        with (patch.object(service.fcntl, 'ioctl'), patch.object(service.os, 'write', return_value=3),
+              self.assertRaisesRegex(service.UpgradeError, 'Short write')):
+            mtd.write(device, 4, 4, io.BytesIO(b'data'), 4)
+
+    def test_package_write_failure_after_retries_is_a_flash_error(self):
+        self.generate()
+        with (self.mock_flash() as (mtd, backup, guard, write_boot),
+              patch.object(service.subprocess, 'run', return_value=Mock(stdout=bytes(0x20000))),
+              self.assertRaises(service.UpgradeError) as ctx):
+            write_boot.side_effect = service.UpgradeError('erase failed')
+            service.update_firmware(next(self.root.glob('*.tar.xz')), self.root, reset=True)
+        self.assertEqual(ctx.exception.code, service.ErrorCode.FLASHING_FAILED.value)
+        self.assertEqual(write_boot.call_count, 4)
+        backup.assert_called_once()
+        mtd.write.assert_not_called()
 
     def test_worker_env_parsing(self):
         worker_env = self.root / 'worker.env'
