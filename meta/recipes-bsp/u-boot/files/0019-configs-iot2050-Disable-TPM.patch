@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baocheng Su <baocheng.su@siemens.com>
+Date: Tue, 29 Dec 2026 19:20:00 +0800
+Subject: [PATCH] configs: iot2050: Disable TPM
+
+U-Boot v2026.07 added `imply TPM` and `imply TPM2_FTPM_TEE` under
+CONFIG_ARCH_K3 for ARM64 platforms with MMC. Because CONFIG_TPM_V2,
+CONFIG_EFI_TCG2_PROTOCOL, and CONFIG_TPM_RNG all default to y once
+CONFIG_TPM is enabled, U-Boot now initializes OP-TEE fTPM and measures
+UEFI Secure Boot variables into PCR 7 during boot.
+
+This breaks compatibility with existing IOT2050 secure-boot deployments
+created on V01.06.x (U-Boot v2025.04), where U-Boot TPM/TCG2 support was
+disabled and LUKS2 partitions were enrolled against an unmeasured (all
+zero) PCR 7. Upgrading U-Boot in place changes PCR 7 from all zeros to a
+non-zero digest, causing systemd-cryptsetup to fail unsealing existing
+encrypted partitions with EPERM ("Operation not permitted") and forcing
+a full OS reinstall. It also causes boot failure after removing or
+rotating UEFI Secure Boot keys.
+
+Linux and initramfs access the OP-TEE fTPM Early TA directly through the
+kernel tpm_ftpm_tee driver, and U-Boot EFI_RNG_PROTOCOL is already
+served by optee_rng, so U-Boot TPM support is not required.
+
+Disable CONFIG_TPM in iot2050_defconfig to keep U-Boot behavior aligned
+with the V01.06.x baseline across all build variants.
+
+Signed-off-by: Baocheng Su <baocheng.su@siemens.com>
+---
+ configs/iot2050_defconfig | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/configs/iot2050_defconfig b/configs/iot2050_defconfig
+index b332c7772a96..4f74b2b1e10e 100644
+--- a/configs/iot2050_defconfig
++++ b/configs/iot2050_defconfig
+@@ -159,3 +159,4 @@ CONFIG_WDT_K3_RTI=y
+ CONFIG_WDT_K3_RTI_LOAD_FW=y
+ CONFIG_FS_FAT=y
+ # CONFIG_SPI_FLASH_UNLOCK_ALL is not set
++# CONFIG_TPM is not set
