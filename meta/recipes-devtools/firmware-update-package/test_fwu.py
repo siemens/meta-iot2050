@@ -7,10 +7,12 @@ import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
+from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
 from cryptography import x509
@@ -77,7 +79,8 @@ class FirmwareTest(unittest.TestCase):
 
     def reset_updater(self, package, progress=None):
         interactor = service.NonInteractiveInterface(progress)
-        with patch.object(service, 'MtdDevice') as mtd:
+        with (patch.object(service, 'MtdDevice') as mtd,
+              patch.object(service.subprocess, 'run', return_value=Mock(stdout=bytes(0x20000)))):
             mtd.return_value.get_mtd_info.side_effect = lambda i: (
                 'mock', 0x20000, 0x10000, ('env', 'env.backup')[i])
             updater = service.FirmwareUpdate(package, self.root, interactor,
@@ -169,8 +172,7 @@ class FirmwareTest(unittest.TestCase):
         package = self.select('extra')
         self.assertEqual(package.inspect()['firmware_name'], 'extra.bin')
         self.assertEqual(package.get_file_name('env'), 'extra.env')
-        with package.generate_env_firmware([])[1] as env:
-            self.assertEqual(env.read(), b'model=extra\n')
+        self.assertEqual(Path(package.generate_env_firmware([])).read_bytes(), b'model=extra\n')
         package._jsonobj.firmware[2].environment = '../outside'
         with self.assertRaises(service.UpgradeError):
             package.inspect()
@@ -321,29 +323,79 @@ class FirmwareTest(unittest.TestCase):
             incompatible.get_file_name('env')
         self.assertEqual(ctx.exception.code, service.ErrorCode.INVALID_FIRMWARE.value)
 
-    def test_env_write_avoids_shell(self):
+    @contextmanager
+    def mock_flash(self, backup_size=0x20000):
+        with (patch.object(service, 'BoardInfo') as board,
+              patch.object(service, 'MtdDevice') as mtd,
+              patch.object(service.FirmwareUpdate, 'backup') as backup,
+              patch.object(service, 'FlashWriteProtectGuard') as guard,
+              patch.object(service.BootloaderFirmware, 'get_flash_write_targets', return_value=[]),
+              patch.object(service.BootloaderFirmware, 'write') as write_boot,
+              patch.object(service.BootloaderFirmware, 'read', return_value=bytes(0x8c0000))):
+            board.return_value.board_name = 'SIMATIC IOT2050 Basic'
+            board.return_value.os_info = {'BUILD_ID': 'V02.00.19'}
+            mtd.return_value.get_mtd_info.side_effect = lambda i: (
+                f'mtd{i}', (0x20000, backup_size)[i], 0x10000, ('env', 'env.backup')[i])
+            yield mtd.return_value, backup, guard, write_boot
+
+    def test_env_conversion_failure_precedes_backup_and_flash(self):
+        self.pg1['environment'] = 'custom.env'
+        (self.inputs / 'custom.env').write_text('model=' + 'x' * 0x20000 + '\n')
         self.generate()
-        package = self.select('SIMATIC IOT2050 Basic')
-        updater = self.reset_updater(package)
-        env_fw = updater.firmwares['env']
-        env_fw.mtd_device.write = Mock(return_value=0)
-        calls = []
+        archive = next(self.root.glob('*.tar.xz'))
+        for backup_enabled, outputs in (
+            (True, [subprocess.CalledProcessError(1, 'mkenvimage')]),
+            (False, [subprocess.CalledProcessError(1, 'mkenvimage')]),
+            (True, [Mock(stdout=b'truncated')]),
+            (True, [Mock(stdout=bytes(0x20000)), subprocess.CalledProcessError(1, 'mkenvimage')]),
+        ):
+            with (self.subTest(backup=backup_enabled, outputs=outputs),
+                  self.mock_flash(backup_size=0x10000) as (mtd, backup, guard, write_boot),
+                  patch.object(service.subprocess, 'run', side_effect=outputs) as run):
+                with self.assertRaises(service.UpgradeError) as ctx:
+                    service.update_firmware(archive, self.root, reset=True, backup=backup_enabled)
+                self.assertEqual(ctx.exception.code, service.ErrorCode.INVALID_FIRMWARE.value)
+                self.assertEqual(run.call_count, len(outputs))
+                self.assertEqual(Path(run.call_args.args[0][-1]).name, 'custom.env')
+                backup.assert_not_called()
+                guard.assert_not_called()
+                write_boot.assert_not_called()
+                mtd.write.assert_not_called()
+
+    def test_prepared_env_reused_for_both_partitions_and_retry(self):
+        self.generate()
+        image = b'X' * 0x20000
+        writes = []
+
+        def write(path, size, erasesize, stream, length):
+            writes.append((path, stream.read()))
+            if len(writes) == 2:
+                raise service.UpgradeError('transient write failure')
+            return 0
 
         def fake_run(cmd, **kwargs):
-            calls.append((cmd, kwargs))
-            out_path = Path(cmd[cmd.index('-o') + 1])
-            out_path.write_bytes(b'\x00' * 0x20000)
-            return Mock(returncode=0)
-
-        with patch.object(service.subprocess, 'run', side_effect=fake_run):
-            env_fw.write()
-
-        self.assertEqual(len(calls), 2)
-        for cmd, kwargs in calls:
+            if cmd[0] == 'fw_printenv':
+                return Mock(stdout='V01.06.01' if '-n' in cmd else 'boot_targets=mmc0')
             self.assertIsInstance(cmd, list)
             self.assertEqual(cmd[0], 'mkenvimage')
-            self.assertEqual(cmd[-1], env_fw.firmware_path)
+            self.assertEqual(cmd[1:-1], ['-s', '131072', '-r', '-o', '-'])
+            self.assertIn('boot_targets=mmc0\n', Path(cmd[-1]).read_text())
             self.assertFalse(kwargs.get('shell', False))
+            self.assertTrue(kwargs['check'])
+            backup.assert_not_called()
+            guard.assert_not_called()
+            return Mock(stdout=image)
+
+        with (self.mock_flash() as (mtd, backup, guard, write_boot),
+              patch.object(service.subprocess, 'run', side_effect=fake_run) as run):
+            mtd.write.side_effect = write
+            mtd.read.return_value = image
+            service.update_firmware(next(self.root.glob('*.tar.xz')), self.root,
+                                    preserve_list=['boot_targets'])
+        self.assertEqual(sum(c.args[0][0] == 'mkenvimage' for c in run.call_args_list), 1)
+        backup.assert_called_once()
+        self.assertEqual(write_boot.call_count, 2)
+        self.assertEqual(writes, [('mtd0', image), ('mtd1', image)] * 2)
 
     def test_worker_env_parsing(self):
         worker_env = self.root / 'worker.env'
